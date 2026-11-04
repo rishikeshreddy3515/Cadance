@@ -1,6 +1,18 @@
-import { CadenceActivity } from '../theme/colors';
-import { RoutineModel } from '../types/energy';
-import { calculateCircadianPhases } from '../api/energyService';
+import type { CadenceActivity } from '../theme/colors.ts';
+import type { RoutineModel } from '../types/energy.ts';
+import { calculateCircadianPhases } from '../utils/circadianMath.ts';
+
+let supabaseModule: any = null;
+async function getSupabase() {
+  if (!supabaseModule) {
+    try {
+      supabaseModule = await import('../api/supabaseClient.ts');
+    } catch {
+      return null;
+    }
+  }
+  return supabaseModule;
+}
 
 export interface BestSlotParams {
   taskTitle: string;
@@ -8,12 +20,12 @@ export interface BestSlotParams {
   durationMinutes: number;
   currentDate?: string;
   routine: RoutineModel;
-  existingTasks?: Array<{
+  existingTasks?: {
     title: string;
     startTime?: string;
     endTime?: string;
     category?: string;
-  }>;
+  }[];
 }
 
 export interface BestSlotResult {
@@ -27,7 +39,7 @@ export interface ReplanParams {
   overdueMinutes: number; // e.g. 30
   currentDate?: string;
   routine: RoutineModel;
-  remainingSchedule: Array<{
+  remainingSchedule: {
     id?: string;
     title: string;
     category?: CadenceActivity;
@@ -36,7 +48,7 @@ export interface ReplanParams {
     durationMinutes?: number;
     priority?: string;
     isCompleted?: boolean;
-  }>;
+  }[];
 }
 
 export interface ReplanSuggestedChange {
@@ -72,22 +84,7 @@ export interface ReplanResult {
   suggested_changes: ReplanSuggestedChange[];
 }
 
-const GEMINI_ENDPOINT =
-  'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
-
-export const CADENCE_SYSTEM_PROMPT = `You are CADENCE AI, an elite chronobiology and circadian rhythm scheduler.
-Your purpose is to schedule and replan human tasks in harmony with their biological circadian energy curves:
-- Deep Work ('deep_work') & Learning ('learning'): Strictly align with the user's high-cognitive Energy Peak windows (e.g. morning peak 08:30-11:00 or second-wind focus 16:00-18:00).
-- Creative Work ('creative_work'): Best placed in second-wind peak (15:30-18:00) or morning peak.
-- Administration ('administration') & Routine tasks: Best placed in post-lunch Circadian Slump window (13:00-15:30) or low-energy afternoon dips.
-- Recovery ('recovery'): Rest, walks, and breathwork belong in post-lunch slump (13:00-14:30) or evening wind-down. NEVER delete, overwrite, or eliminate recovery blocks.
-- Exercise ('exercise'): Best in late afternoon peak body temperature/strength (17:00-18:30) or early morning.
-- Meals ('meals'): Physiological cadence (Breakfast ~07:30, Lunch ~12:30, Dinner ~19:30).
-- Personal ('personal'): Evening wind-down (19:30-21:30).
-
-Always return raw, valid JSON matching the requested schema. Do not enclose in markdown blocks or include conversational filler.`;
-
-function addMinutesToTime(time: string, mins: number): string {
+export function addMinutesToTime(time: string, mins: number): string {
   const [hStr, mStr] = time.split(':');
   const h = parseInt(hStr || '0', 10);
   const m = parseInt(mStr || '0', 10);
@@ -97,76 +94,124 @@ function addMinutesToTime(time: string, mins: number): string {
   return `${newH.toString().padStart(2, '0')}:${newM.toString().padStart(2, '0')}`;
 }
 
-function parseGeminiJson<T>(raw: string): T {
-  let cleaned = raw.trim();
-  if (cleaned.startsWith('```json')) {
-    cleaned = cleaned.replace(/^```json\s*/, '').replace(/\s*```$/, '');
-  } else if (cleaned.startsWith('```')) {
-    cleaned = cleaned.replace(/^```\s*/, '').replace(/\s*```$/, '');
-  }
-  return JSON.parse(cleaned) as T;
-}
-
 /**
- * Call the Gemini 2.5 Flash API with the system prompt and user query
+ * Data Minimization: Extracts only derived circadian boundaries.
+ * Raw biometric data (HRV ms, resting heart rate, sleep duration) is NEVER sent.
  */
-async function callGemini(promptText: string): Promise<string> {
-  const apiKey = process.env.EXPO_PUBLIC_GEMINI_API_KEY;
-  if (!apiKey || apiKey.trim() === '') {
-    throw new Error('MISSING_API_KEY');
-  }
-
-  const url = `${GEMINI_ENDPOINT}?key=${apiKey.trim()}`;
-
-  const payload = {
-    system_instruction: {
-      parts: [
-        {
-          text: CADENCE_SYSTEM_PROMPT,
-        },
-      ],
+export function minimizeRoutineContext(routine: RoutineModel) {
+  const phases = calculateCircadianPhases(routine);
+  return {
+    wakeTime: routine.wakeTime || routine.wake_time || '06:30',
+    sleepTime: routine.sleepTime || routine.sleep_time || '22:30',
+    morningPeak: {
+      start: phases.morningPeakFocus.start || '09:00',
+      end: phases.morningPeakFocus.end || '11:00',
     },
-    contents: [
-      {
-        parts: [
-          {
-            text: promptText,
-          },
-        ],
-      },
-    ],
-    generationConfig: {
-      temperature: 0.2,
-      responseMimeType: 'application/json',
+    slump: {
+      start: phases.postprandialDip.start || '13:30',
+      end: phases.postprandialDip.end || '15:30',
     },
+    secondWind: {
+      start: routine.secondWindStart || phases.afternoonPeak.start || '16:00',
+      end: routine.secondWindEnd || phases.afternoonPeak.end || '18:00',
+    },
+    caffeineCutoff: routine.caffeineCutoff || '14:00',
+    windDownTime: routine.windDownTime || '21:30',
   };
-
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(payload),
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new Error(`Gemini API returned status ${response.status}: ${errorText}`);
-  }
-
-  const data = await response.json();
-  const candidateText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-  if (!candidateText) {
-    throw new Error('Empty response from Gemini API');
-  }
-
-  return candidateText;
 }
 
 /**
- * Fallback Chronobiology slot calculator when offline or API key is absent
+ * Data Minimization: Strips out private notes, IDs, and attendee descriptions from tasks.
  */
-function computeLocalBestSlot(params: BestSlotParams): BestSlotResult {
+export function minimizeTaskSlots(
+  tasks?: { title: string; startTime?: string; endTime?: string; category?: string }[]
+) {
+  if (!tasks || !Array.isArray(tasks)) return [];
+  return tasks.slice(0, 30).map((t) => ({
+    title: (t.title || 'Task').substring(0, 100),
+    startTime: t.startTime,
+    endTime: t.endTime,
+    category: t.category,
+  }));
+}
+
+/**
+ * Invokes the secure Supabase Edge Function 'ai-schedule' with timeout and exponential backoff retry.
+ * Returns null on unauthenticated, timeout, rate limit, or failure (triggering instant local fallback).
+ */
+export async function invokeAiScheduleEdgeFunction<T>(
+  payload: Record<string, any>,
+  maxRetries = 1,
+  timeoutMs = 15000,
+  injectedClient?: any
+): Promise<T | null> {
+  const mod = injectedClient ? { supabase: injectedClient, isSupabaseConfigured: () => true } : await getSupabase();
+  if (!mod || !mod.isSupabaseConfigured || !mod.isSupabaseConfigured()) {
+    return null;
+  }
+  const { supabase } = mod;
+
+  // Ensure active authenticated session exists (guests bypass to local fallback)
+  try {
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session?.access_token || session.user?.id === 'guest-user-12345') {
+      return null;
+    }
+  } catch {
+    return null;
+  }
+
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      // Timeout promise
+      let timer: any;
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('AI_FUNCTION_TIMEOUT')), timeoutMs);
+      });
+
+      const invokePromise = supabase.functions.invoke('ai-schedule', {
+        body: payload,
+      });
+
+      const res = await Promise.race([invokePromise, timeoutPromise]);
+      clearTimeout(timer);
+
+      if (res.error) {
+        if (typeof __DEV__ !== 'undefined' && __DEV__) {
+          console.warn(`[aiScheduler] Edge function error (attempt ${attempt + 1}):`, res.error);
+        }
+        if (attempt < maxRetries) {
+          await new Promise((resolve) => setTimeout(resolve, 1000 * Math.pow(2, attempt)));
+          continue;
+        }
+        return null;
+      }
+
+      const responseData = res.data;
+      if (responseData?.success && responseData?.data) {
+        return responseData.data as T;
+      }
+
+      return null;
+    } catch (err: any) {
+      if (typeof __DEV__ !== 'undefined' && __DEV__) {
+        console.warn(`[aiScheduler] Invocation exception (attempt ${attempt + 1}):`, err?.message || err);
+      }
+      if (attempt < maxRetries) {
+        await new Promise((resolve) => setTimeout(resolve, 1000 * Math.pow(2, attempt)));
+        continue;
+      }
+      return null;
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Fallback Chronobiology slot calculator when offline, unauthenticated, or API limit reached
+ */
+export function computeLocalBestSlot(params: BestSlotParams): BestSlotResult {
   const { category, durationMinutes, routine } = params;
   const phases = calculateCircadianPhases(routine);
   const morningPeakStart = phases.morningPeakFocus.start || '09:00';
@@ -222,9 +267,9 @@ function computeLocalBestSlot(params: BestSlotParams): BestSlotResult {
 }
 
 /**
- * Fallback Replan calculator when offline or API key is absent
+ * Fallback Replan calculator when offline, unauthenticated, or API limit reached
  */
-function computeLocalReplan(params: ReplanParams): ReplanResult {
+export function computeLocalReplan(params: ReplanParams): ReplanResult {
   const overdueMins = params.overdueMinutes || 30;
 
   return {
@@ -253,112 +298,64 @@ function computeLocalReplan(params: ReplanParams): ReplanResult {
 
 export const aiScheduler = {
   /**
-   * Section 2: Best Slot Generator via Gemini API
+   * Section 2: Best Slot Generator via Secure Supabase Edge Function
    */
   async getBestSlot(params: BestSlotParams): Promise<BestSlotResult> {
-    const phases = calculateCircadianPhases(params.routine);
-    const morningPeakStart = phases.morningPeakFocus.start || '09:00';
-    const morningPeakEnd = phases.morningPeakFocus.end || '11:00';
-    const slumpStart = phases.postprandialDip.start || '13:30';
-    const slumpEnd = phases.postprandialDip.end || '15:30';
-    const secondWindStart = params.routine.secondWindStart || phases.afternoonPeak.start || '16:00';
-    const secondWindEnd = params.routine.secondWindEnd || phases.afternoonPeak.end || '18:00';
+    const minimizedRoutine = minimizeRoutineContext(params.routine);
+    const minimizedSlots = minimizeTaskSlots(params.existingTasks);
 
-    try {
-      const prompt = `Find the single chronobiologically optimal start time for this task today (${params.currentDate || new Date().toISOString().split('T')[0]}):
-- Task Title: "${params.taskTitle}"
-- Category: "${params.category}"
-- Duration: ${params.durationMinutes} minutes
+    const payload = {
+      action: 'best_slot',
+      taskTitle: params.taskTitle,
+      category: params.category,
+      durationMinutes: params.durationMinutes,
+      currentDate: params.currentDate || new Date().toISOString().split('T')[0],
+      derivedRoutine: minimizedRoutine,
+      existingSlots: minimizedSlots,
+    };
 
-User's Routine & Biological Windows:
-- Morning Peak Focus window: ${morningPeakStart} - ${morningPeakEnd}
-- Post-Lunch Slump / Low Energy window: ${slumpStart} - ${slumpEnd}
-- Second-Wind Focus window: ${secondWindStart} - ${secondWindEnd}
-- Caffeine Cutoff: ${params.routine.caffeineCutoff || '14:00'}
-- Evening Wind-down: ${params.routine.windDownTime || '21:30'}
-
-Existing scheduled tasks:
-${JSON.stringify(params.existingTasks || [], null, 2)}
-
-Return a JSON object with this exact schema:
-{
-  "suggested_start_time": "HH:MM",
-  "suggested_end_time": "HH:MM",
-  "reason": "concise lowercase explanation (e.g., 'inside peak', 'second-wind peak', 'low energy slump')"
-}`;
-
-      const rawJson = await callGemini(prompt);
-      const parsed = parseGeminiJson<BestSlotResult>(rawJson);
-      if (parsed && parsed.suggested_start_time) {
-        return parsed;
-      }
-      return computeLocalBestSlot(params);
-    } catch {
-      return computeLocalBestSlot(params);
+    const edgeResult = await invokeAiScheduleEdgeFunction<BestSlotResult>(payload);
+    if (edgeResult && edgeResult.suggested_start_time) {
+      return edgeResult;
     }
+
+    return computeLocalBestSlot(params);
   },
 
   /**
-   * Section 3: Replan Generator via Gemini API
+   * Section 3: Replan Generator via Secure Supabase Edge Function
    */
   async getReplan(params: ReplanParams): Promise<ReplanResult> {
-    const phases = calculateCircadianPhases(params.routine);
-    const morningPeakStart = phases.morningPeakFocus.start || '09:00';
-    const morningPeakEnd = phases.morningPeakFocus.end || '11:00';
-    const slumpStart = phases.postprandialDip.start || '13:30';
-    const slumpEnd = phases.postprandialDip.end || '15:30';
-    const secondWindStart = params.routine.secondWindStart || phases.afternoonPeak.start || '16:00';
-    const secondWindEnd = params.routine.secondWindEnd || phases.afternoonPeak.end || '18:00';
+    const minimizedRoutine = minimizeRoutineContext(params.routine);
+    const sanitizedSchedule = (params.remainingSchedule || []).map((t) => ({
+      id: t.id,
+      title: (t.title || 'Task').substring(0, 100),
+      category: t.category,
+      scheduledStartTime: t.scheduledStartTime,
+      scheduledEndTime: t.scheduledEndTime,
+      durationMinutes: t.durationMinutes,
+      priority: t.priority,
+    }));
 
-    try {
-      const prompt = `A scheduling slip occurred: "${params.triggerReason}".
-Slip duration: ${params.overdueMinutes} minutes.
+    const payload = {
+      action: 'replan',
+      triggerReason: params.triggerReason,
+      overdueMinutes: params.overdueMinutes,
+      currentDate: params.currentDate || new Date().toISOString().split('T')[0],
+      derivedRoutine: minimizedRoutine,
+      remainingSchedule: sanitizedSchedule,
+    };
 
-User's Routine & Biological Windows:
-- Morning Peak: ${morningPeakStart} - ${morningPeakEnd}
-- Post-Lunch Slump: ${slumpStart} - ${slumpEnd}
-- Second-Wind Focus: ${secondWindStart} - ${secondWindEnd}
-- Caffeine Cutoff: ${params.routine.caffeineCutoff || '14:00'}
-- Evening Wind-down: ${params.routine.windDownTime || '21:30'}
-
-Remaining Schedule:
-${JSON.stringify(params.remainingSchedule || [], null, 2)}
-
-Instructions:
-1. Shift non-urgent tasks to later compatible windows.
-2. Strictly preserve all recovery and meal blocks (do NOT eliminate or compress them).
-3. Align shifted deep work tasks with the second-wind peak or morning focus.
-4. Keep admin tasks in the slump or low-energy window.
-
-Return a JSON object with this exact schema:
-{
-  "headline": "${params.triggerReason}",
-  "overdueText": "${params.overdueMinutes} min over",
-  "suggested_changes": [
-    {
-      "taskId": "id or string",
-      "title": "task title",
-      "originalStartTime": "HH:MM",
-      "newStartTime": "HH:MM",
-      "reason": "concise explanation",
-      "indicator": "slump" | "peak" | "meal" | "caffeineCutoff" | "secondWind"
+    const edgeResult = await invokeAiScheduleEdgeFunction<ReplanResult>(payload);
+    if (edgeResult && Array.isArray(edgeResult.suggested_changes) && edgeResult.suggested_changes.length > 0) {
+      return edgeResult;
     }
-  ]
-}`;
 
-      const rawJson = await callGemini(prompt);
-      const parsed = parseGeminiJson<ReplanResult>(rawJson);
-      if (parsed && Array.isArray(parsed.suggested_changes) && parsed.suggested_changes.length > 0) {
-        return parsed;
-      }
-      return computeLocalReplan(params);
-    } catch {
-      return computeLocalReplan(params);
-    }
+    return computeLocalReplan(params);
   },
 
   /**
-   * Phase E: Natural Language Command Assistant via Gemini 2.5 Flash
+   * Phase E: Natural Language Command Assistant via Secure Supabase Edge Function
    */
   async executeNaturalLanguageCommand(
     userPrompt: string,
@@ -368,76 +365,27 @@ Return a JSON object with this exact schema:
       readinessScore?: number;
     }
   ): Promise<AiCommandResult> {
-    const phases = calculateCircadianPhases(context.routine);
-    const morningPeak = `${phases.morningPeakFocus.start} - ${phases.morningPeakFocus.end}`;
-    const slump = `${phases.postprandialDip.start} - ${phases.postprandialDip.end}`;
-    const secondWind = `${context.routine.secondWindStart || phases.afternoonPeak.start} - ${context.routine.secondWindEnd || phases.afternoonPeak.end}`;
+    const minimizedRoutine = minimizeRoutineContext(context.routine);
+    const sanitizedTasks = (context.tasks || []).map((t) => ({
+      id: t.id,
+      title: (t.title || 'Task').substring(0, 100),
+      time: t.scheduledStartTime,
+      category: t.taskCategory,
+    }));
 
-    try {
-      const prompt = `The user gave this natural-language command to CADENCE AI:
-"${userPrompt}"
+    const payload = {
+      action: 'command',
+      userPrompt,
+      derivedRoutine: minimizedRoutine,
+      existingTasks: sanitizedTasks,
+    };
 
-User's Chronobiology Context:
-- Readiness score: ${context.readinessScore || 82}%
-- Morning Peak window: ${morningPeak}
-- Postprandial Slump window: ${slump}
-- Second-Wind Focus: ${secondWind}
-- Evening Wind-down: ${context.routine.windDownTime || '21:30'}
-
-Existing Tasks:
-${JSON.stringify(
-  context.tasks.map((t) => ({ id: t.id, title: t.title, time: t.scheduledStartTime, category: t.taskCategory })),
-  null,
-  2
-)}
-
-Determine the user's intent and return a JSON object with one of the following action types:
-1. If asking to create/schedule a task:
-{
-  "actionType": "CREATE_TASK",
-  "message": "Friendly confirmation of scheduled task and time window",
-  "createTaskData": {
-    "title": "extracted task title",
-    "durationMinutes": 45,
-    "category": "deep_work" | "creative_work" | "learning" | "exercise" | "recovery" | "meals" | "administration" | "personal",
-    "suggestedStartTime": "HH:MM",
-    "priority": "urgent" | "high" | "medium" | "low"
-  }
-}
-
-2. If asking to delay, push, or shift tasks:
-{
-  "actionType": "RESCHEDULE_TASK",
-  "message": "Friendly confirmation of the shifted tasks",
-  "rescheduleData": {
-    "taskQuery": "keyword like 'admin' or title",
-    "shiftMinutes": 30
-  }
-}
-
-3. If asking to replan because of an overrun or delay:
-{
-  "actionType": "REPLAN",
-  "message": "Opening Cadence Replan to optimize your remaining day",
-  "replanReason": "e.g. Design review ran 30 min over"
-}
-
-4. Otherwise:
-{
-  "actionType": "GENERAL_ADVICE",
-  "message": "Insightful, chronobiology-grounded response"
-}`;
-
-      const rawJson = await callGemini(prompt);
-      const parsed = parseGeminiJson<AiCommandResult>(rawJson);
-      if (parsed && parsed.actionType && parsed.message) {
-        return parsed;
-      }
-    } catch {
-      // Fallback local heuristic parser
+    const edgeResult = await invokeAiScheduleEdgeFunction<AiCommandResult>(payload);
+    if (edgeResult && edgeResult.actionType && edgeResult.message) {
+      return edgeResult;
     }
 
-    // High-fidelity fallback heuristic
+    // High-fidelity fallback heuristic for offline/guest/error state
     const lower = userPrompt.toLowerCase();
     if (lower.includes('replan') || lower.includes('overrun') || lower.includes('behind')) {
       return {
