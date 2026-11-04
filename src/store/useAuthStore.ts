@@ -1,4 +1,6 @@
 import { create } from 'zustand';
+import { AppState, type AppStateStatus } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Session, User } from '@supabase/supabase-js';
 import * as WebBrowser from 'expo-web-browser';
 import * as AuthSession from 'expo-auth-session';
@@ -38,13 +40,14 @@ const GUEST_PROFILE: UserProfile = {
   isGuest: true,
 };
 
-interface AuthState {
+export interface AuthState {
   status: AuthStatus;
   session: Session | null;
   user: User | null;
   profile: UserProfile | null;
   error: string | null;
   isLoading: boolean;
+  isGoogleSignInInProgress: boolean;
   initialize: () => Promise<() => void>;
   signInWithPassword: (email: string, password: string) => Promise<{ error: Error | null }>;
   signUpWithPassword: (email: string, password: string) => Promise<{ error: Error | null; user: User | null }>;
@@ -182,17 +185,117 @@ export const ensureUserSeeded = async (user: User | null): Promise<void> => {
   }
 };
 
-// Track processed auth URLs to prevent race conditions and duplicate exchanges
+import {
+  getCodeHash,
+  CONSUMED_CODES_STORAGE_KEY,
+  MAX_CONSUMED_CODES,
+  isCodeConsumed,
+  markCodeConsumed,
+  inFlightCodeExchanges,
+  processAuthCodeExchange,
+  CodeExchangeDeps,
+} from '../utils/authLock';
+
+export {
+  getCodeHash,
+  CONSUMED_CODES_STORAGE_KEY,
+  MAX_CONSUMED_CODES,
+  isCodeConsumed,
+  markCodeConsumed,
+  inFlightCodeExchanges,
+  processAuthCodeExchange,
+  CodeExchangeDeps,
+};
+
+// Track processed non-code auth URLs to prevent repeated processing of static links
 const processedAuthUrls = new Set<string>();
-let isHandlingAuth = false;
+
+export type AuthChannel = 'web_browser' | 'deep_link_listener' | 'initial_url' | 'manual';
 
 /**
  * Handles incoming authentication URLs (from WebBrowser callback, deep link event, or initial URL)
  */
-const handleAuthUrl = async (url: string, set: any): Promise<boolean> => {
+export const handleAuthUrl = async (
+  url: string,
+  set: (state: Partial<AuthState>) => void,
+  channel: AuthChannel = 'manual'
+): Promise<boolean> => {
   if (!url) return false;
+
+  const isDev = typeof __DEV__ !== 'undefined' ? __DEV__ : false;
+  const params = extractParamsFromUrl(url);
+  const code = params.get('code');
+  const accessToken = params.get('access_token');
+  const refreshToken = params.get('refresh_token');
+  const rawError = params.get('error_description') || params.get('error');
+
+  // 1. Single-use PKCE Authorization Code Flow
+  if (code) {
+    return await processAuthCodeExchange({
+      code,
+      channel,
+      inFlightMap: inFlightCodeExchanges,
+      isConsumed: (c) => isCodeConsumed(c, AsyncStorage),
+      markConsumed: (c) => markCodeConsumed(c, AsyncStorage),
+      exchangeCode: async (c) => {
+        const { data, error } = await supabase.auth.exchangeCodeForSession(c);
+        return { session: data?.session, error };
+      },
+      onSuccess: async (session) => {
+        await syncSessionToStorage(session);
+        await ensureUserSeeded(session.user);
+        set({
+          status: 'authenticated',
+          session,
+          user: session.user,
+          profile: session.user
+            ? {
+                id: session.user.id,
+                email: session.user.email,
+                ...session.user.user_metadata,
+              }
+            : null,
+          isLoading: false,
+          isGoogleSignInInProgress: false,
+          error: null,
+        });
+      },
+      onFailure: (errorMessage) => {
+        set({
+          error: errorMessage,
+          isLoading: false,
+          isGoogleSignInInProgress: false,
+        });
+      },
+      devMode: isDev,
+    });
+  }
+
+  // 2. Auth Callback Errors
+  if (rawError) {
+    const readableError = decodeURIComponent(rawError).replace(/\+/g, ' ');
+    if (isDev) {
+      console.warn(`[Auth] [${channel}] timestamp=${new Date().toISOString()} Auth callback returned error:`, readableError);
+    }
+
+    let userFacingError = readableError;
+    if (
+      readableError.toLowerCase().includes('state not found') ||
+      readableError.toLowerCase().includes('expired')
+    ) {
+      userFacingError =
+        'Google authentication state expired or was already completed. Please tap sign-in again, or use Demo Account.';
+    }
+
+    set({ error: userFacingError, isLoading: false, isGoogleSignInInProgress: false });
+    return false;
+  }
+
+  // Deduplicate non-code URLs to prevent duplicate processing
   if (processedAuthUrls.has(url)) {
-    console.log('[Auth] Duplicate incoming auth URL detected and skipped:', url);
+    if (isDev) {
+      console.log(`[Auth] [${channel}] Duplicate non-code auth URL skipped:`, url);
+    }
     return true;
   }
   processedAuthUrls.add(url);
@@ -201,48 +304,26 @@ const handleAuthUrl = async (url: string, set: any): Promise<boolean> => {
     if (first) processedAuthUrls.delete(first);
   }
 
-  isHandlingAuth = true;
-  console.log('[Auth] Processing incoming Auth URL:', url);
-
-  try {
-    const params = extractParamsFromUrl(url);
-    const accessToken = params.get('access_token');
-    const refreshToken = params.get('refresh_token');
-    const code = params.get('code');
-    const rawError = params.get('error_description') || params.get('error');
-
-    if (rawError) {
-      const readableError = decodeURIComponent(rawError).replace(/\+/g, ' ');
-      console.warn('[Auth] Auth callback returned note:', readableError);
-
-      let userFacingError = readableError;
-      if (
-        readableError.toLowerCase().includes('state not found') ||
-        readableError.toLowerCase().includes('expired')
-      ) {
-        userFacingError =
-          'Google authentication state expired or was already completed. Please tap sign-in again, or use Demo Account.';
-      }
-
-      set({ error: userFacingError, isLoading: false });
-      return false;
+  // 3. Direct Access / Refresh Token Flow
+  if (accessToken && refreshToken) {
+    if (isDev) {
+      console.log(`[Auth] [${channel}] timestamp=${new Date().toISOString()} Setting session from access/refresh tokens...`);
     }
-
-    if (accessToken && refreshToken) {
-      console.log('[Auth] Setting session from access/refresh tokens...');
+    try {
       const { data: sessionData, error: sessionError } = await supabase.auth.setSession({
         access_token: accessToken,
         refresh_token: refreshToken,
       });
 
       if (sessionError) {
-        console.warn('[Auth] SetSession error:', sessionError.message);
-        set({ error: sessionError.message, isLoading: false });
+        if (isDev) {
+          console.warn('[Auth] SetSession error:', sessionError.message);
+        }
+        set({ error: sessionError.message, isLoading: false, isGoogleSignInInProgress: false });
         return false;
       }
 
       if (sessionData.session) {
-        console.log('[Auth] Session established successfully for user:', sessionData.user?.id);
         await syncSessionToStorage(sessionData.session);
         await ensureUserSeeded(sessionData.user);
         set({
@@ -257,51 +338,55 @@ const handleAuthUrl = async (url: string, set: any): Promise<boolean> => {
               }
             : null,
           isLoading: false,
+          isGoogleSignInInProgress: false,
           error: null,
         });
         return true;
       }
-    } else if (code) {
-      console.log('[Auth] Exchanging code for session via PKCE...');
-      const { data: sessionData, error: exchangeError } =
-        await supabase.auth.exchangeCodeForSession(code);
-
-      if (exchangeError) {
-        console.warn('[Auth] Code exchange error:', exchangeError.message);
-        set({ error: exchangeError.message, isLoading: false });
-        return false;
+    } catch (err: any) {
+      if (isDev) {
+        console.warn('[Auth] Exception setting session tokens:', err?.message || err);
       }
-
-      if (sessionData.session) {
-        console.log('[Auth] Session established via PKCE for user:', sessionData.user?.id);
-        await syncSessionToStorage(sessionData.session);
-        await ensureUserSeeded(sessionData.user);
-        set({
-          status: 'authenticated',
-          session: sessionData.session,
-          user: sessionData.user,
-          profile: sessionData.user
-            ? {
-                id: sessionData.user.id,
-                email: sessionData.user.email,
-                ...sessionData.user.user_metadata,
-              }
-            : null,
-          isLoading: false,
-          error: null,
-        });
-        return true;
-      }
+      set({ error: err?.message || 'Failed to establish session', isLoading: false, isGoogleSignInInProgress: false });
+      return false;
     }
-
-    return false;
-  } catch (err: any) {
-    console.warn('[Auth] Exception parsing auth URL:', err?.message || err);
-    set({ isLoading: false });
-    return false;
-  } finally {
-    isHandlingAuth = false;
   }
+
+  return false;
+};
+
+// Global AppState subscription reference to ensure registration occurs exactly once with cleanup
+let appStateSubscription: { remove: () => void } | null = null;
+
+/**
+ * Registers an AppState listener to start/stop Supabase token auto-refresh on foreground/background.
+ * Ensures single registration and returns an idempotent cleanup function.
+ */
+export const setupAppStateAutoRefresh = (): (() => void) => {
+  if (appStateSubscription) {
+    return () => {
+      if (appStateSubscription) {
+        appStateSubscription.remove();
+        appStateSubscription = null;
+      }
+    };
+  }
+
+  appStateSubscription = AppState.addEventListener('change', (state: AppStateStatus) => {
+    if (!isSupabaseConfigured()) return;
+    if (state === 'active') {
+      supabase.auth.startAutoRefresh();
+    } else {
+      supabase.auth.stopAutoRefresh();
+    }
+  });
+
+  return () => {
+    if (appStateSubscription) {
+      appStateSubscription.remove();
+      appStateSubscription = null;
+    }
+  };
 };
 
 export const useAuthStore = create<AuthState>((set, get) => ({
@@ -311,27 +396,31 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   profile: GUEST_PROFILE,
   error: null,
   isLoading: false,
+  isGoogleSignInInProgress: false,
 
   openAuthScreen: () => set({ status: 'unauthenticated' }),
   clearError: () => set({ error: null }),
   setError: (error: string | null) => set({ error }),
 
   initialize: async () => {
+    // 0. Register AppState listener to start/stop Supabase auto-refresh on foreground/background
+    const cleanupAppState = setupAppStateAutoRefresh();
+
     // 1. Check if the app was opened via an initial deep link (cold start from OAuth or Email confirmation)
     try {
       const initialUrl = await Linking.getInitialURL();
       if (initialUrl) {
-        console.log('[Auth] App launched with initial URL:', initialUrl);
-        await handleAuthUrl(initialUrl, set);
+        await handleAuthUrl(initialUrl, set, 'initial_url');
       }
     } catch (linkErr) {
-      console.warn('[Auth] Error checking initial deep link:', linkErr);
+      if (typeof __DEV__ !== 'undefined' && __DEV__) {
+        console.warn('[Auth] Error checking initial deep link:', linkErr);
+      }
     }
 
     // 2. Listen for deep link events while the app is active in foreground/background
     const linkSubscription = Linking.addEventListener('url', async ({ url }) => {
-      console.log('[Auth] Inbound deep link received:', url);
-      await handleAuthUrl(url, set);
+      await handleAuthUrl(url, set, 'deep_link_listener');
     });
 
     // 3. If Supabase is configured, check for a real Supabase session
@@ -354,7 +443,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           });
         }
       } catch (err: any) {
-        console.warn('[Auth] Error checking session, staying in guest mode:', err);
+        if (typeof __DEV__ !== 'undefined' && __DEV__) {
+          console.warn('[Auth] Error checking session, staying in guest mode:', err);
+        }
       }
 
       const { data: { subscription } } = supabase.auth.onAuthStateChange(async (_event, session) => {
@@ -378,11 +469,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       return () => {
         subscription.unsubscribe();
         linkSubscription.remove();
+        cleanupAppState();
       };
     }
 
     return () => {
       linkSubscription.remove();
+      cleanupAppState();
     };
   },
 
@@ -526,18 +619,22 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   signInWithGoogle: async () => {
-    set({ isLoading: true, error: null });
+    set({ isLoading: true, isGoogleSignInInProgress: true, error: null });
 
     if (!isSupabaseConfigured()) {
       const msg = 'Supabase credentials missing. Add EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY to .env';
-      console.error('[Auth] ' + msg);
-      set({ isLoading: false, error: msg });
+      if (typeof __DEV__ !== 'undefined' && __DEV__) {
+        console.error('[Auth] ' + msg);
+      }
+      set({ isLoading: false, isGoogleSignInInProgress: false, error: msg });
       return { error: new Error(msg) };
     }
 
     try {
       const redirectUrl = getAuthRedirectUri();
-      console.log('[Auth] Using Redirect URL:', redirectUrl);
+      if (typeof __DEV__ !== 'undefined' && __DEV__) {
+        console.log('[Auth] [signInWithGoogle] Initiating OAuth with redirectUri:', redirectUrl);
+      }
 
       const { data, error } = await supabase.auth.signInWithOAuth({
         provider: 'google',
@@ -548,37 +645,41 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       });
 
       if (error) {
-        console.error('[Auth] OAuth initiation error:', error);
-        set({ error: error.message, isLoading: false });
+        if (typeof __DEV__ !== 'undefined' && __DEV__) {
+          console.error('[Auth] OAuth initiation error:', error);
+        }
+        set({ error: error.message, isLoading: false, isGoogleSignInInProgress: false });
         return { error };
       }
 
       if (data?.url) {
-        console.log('[Auth] Opening WebBrowser session...');
+        if (typeof __DEV__ !== 'undefined' && __DEV__) {
+          console.log('[Auth] Opening WebBrowser session...');
+        }
         try {
           const result = await WebBrowser.openAuthSessionAsync(data.url, redirectUrl);
-          console.log('[Auth] WebBrowser result:', result);
-
           if (result.type === 'success' && result.url) {
-            const handled = await handleAuthUrl(result.url, set);
+            const handled = await handleAuthUrl(result.url, set, 'web_browser');
             if (handled) {
               return { error: null };
             }
           }
         } finally {
-          set({ isLoading: false });
+          set({ isLoading: false, isGoogleSignInInProgress: false });
         }
       }
 
-      set({ isLoading: false });
+      set({ isLoading: false, isGoogleSignInInProgress: false });
       return { error: null };
     } catch (err: any) {
-      console.error('[Auth] Google OAuth exception:', err);
+      if (typeof __DEV__ !== 'undefined' && __DEV__) {
+        console.error('[Auth] Google OAuth exception:', err);
+      }
       const message = err?.message || 'Google sign in failed';
-      set({ error: message, isLoading: false });
+      set({ error: message, isLoading: false, isGoogleSignInInProgress: false });
       return { error: new Error(message) };
     } finally {
-      set({ isLoading: false });
+      set({ isLoading: false, isGoogleSignInInProgress: false });
     }
   },
 

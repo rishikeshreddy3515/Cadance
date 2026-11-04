@@ -34,6 +34,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthSuccess, onClose }
     signInWithGoogle,
     signInAsGuest,
     isLoading,
+    isGoogleSignInInProgress,
     error,
     clearError,
     setError,
@@ -106,6 +107,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthSuccess, onClose }
   };
 
   const handleGoogleSignIn = async () => {
+    if (isLoading || isGoogleSignInInProgress) return;
     clearError();
     setNoticeMessage(null);
     await signInWithGoogle();
@@ -230,15 +232,24 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthSuccess, onClose }
           <View style={styles.formContainer}>
             {/* 1. Leading One-Tap Option: Continue with Google */}
             <TouchableOpacity
-              style={[styles.googleButton, isLoading && styles.buttonDisabled]}
+              style={[
+                styles.googleButton,
+                (isLoading || isGoogleSignInInProgress) && styles.buttonDisabled,
+              ]}
               onPress={handleGoogleSignIn}
-              disabled={isLoading}
+              disabled={isLoading || isGoogleSignInInProgress}
               activeOpacity={0.85}
             >
-              <View style={styles.googleIconContainer}>
-                <Text style={styles.googleIconText}>G</Text>
-              </View>
-              <Text style={styles.googleButtonText}>Continue with Google</Text>
+              {isGoogleSignInInProgress ? (
+                <ActivityIndicator size="small" color="#4285F4" style={{ marginRight: 8 }} />
+              ) : (
+                <View style={styles.googleIconContainer}>
+                  <Text style={styles.googleIconText}>G</Text>
+                </View>
+              )}
+              <Text style={styles.googleButtonText}>
+                {isGoogleSignInInProgress ? 'Signing in with Google...' : 'Continue with Google'}
+              </Text>
             </TouchableOpacity>
 
             {/* Divider */}

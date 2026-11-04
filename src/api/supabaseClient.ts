@@ -4,6 +4,23 @@ import * as Crypto from 'expo-crypto';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createClient } from '@supabase/supabase-js';
 import * as AuthSession from 'expo-auth-session';
+import {
+  createStorageAdapter,
+  CIPHER_KEY_STORAGE_NAME,
+  isPkceKey,
+  isRefreshTokenKey,
+  StorageEngine,
+  SecureStorageEngine,
+} from '../utils/storageAdapter';
+
+export {
+  createStorageAdapter,
+  CIPHER_KEY_STORAGE_NAME,
+  isPkceKey,
+  isRefreshTokenKey,
+  StorageEngine,
+  SecureStorageEngine,
+};
 
 // Polyfill global crypto.getRandomValues for Hermes & Supabase PKCE state generation
 if (typeof globalThis.crypto !== 'object') {
@@ -23,40 +40,16 @@ export const isSupabaseConfigured = (): boolean => {
 };
 
 /**
- * Custom dual-storage adapter for Supabase to persist PKCE state & session securely across app switches
- * Writes to both SecureStore and AsyncStorage to guarantee persistence even if OS clears memory.
+ * Custom storage adapter for Supabase implementing the Encrypted-Blob Pattern:
+ * - PKCE code-verifier and refresh tokens are stored in SecureStore (< 200 bytes).
+ * - Full session payloads are encrypted using a 256-bit key from SecureStore and saved in AsyncStorage.
+ * - Resolves Android 2048-byte SecureStore truncation.
+ * - Logs errors in __DEV__ and never returns stale values.
  */
-export const ExpoSecureStoreAdapter = {
-  getItem: async (key: string): Promise<string | null> => {
-    try {
-      const val = await SecureStore.getItemAsync(key);
-      if (val !== null) return val;
-      return await AsyncStorage.getItem(key);
-    } catch {
-      return await AsyncStorage.getItem(key);
-    }
-  },
-  setItem: async (key: string, value: string): Promise<void> => {
-    try {
-      await Promise.all([
-        SecureStore.setItemAsync(key, value).catch(() => {}),
-        AsyncStorage.setItem(key, value).catch(() => {}),
-      ]);
-    } catch {
-      await AsyncStorage.setItem(key, value).catch(() => {});
-    }
-  },
-  removeItem: async (key: string): Promise<void> => {
-    try {
-      await Promise.all([
-        SecureStore.deleteItemAsync(key).catch(() => {}),
-        AsyncStorage.removeItem(key).catch(() => {}),
-      ]);
-    } catch {
-      await AsyncStorage.removeItem(key).catch(() => {});
-    }
-  },
-};
+export const ExpoSecureStoreAdapter = createStorageAdapter({
+  secureStore: SecureStore,
+  asyncStorage: AsyncStorage,
+});
 
 /**
  * Automatically generates exp://... in Expo Go and mylifestack://... in standalone builds
