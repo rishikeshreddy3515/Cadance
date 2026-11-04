@@ -58,7 +58,7 @@ export const CadenceAISheet: React.FC<CadenceAISheetProps> = ({
 
       setAiResult(result);
 
-      // Execute actions automatically based on Gemini's structured response
+      // Execute actions automatically based on Cadence AI's structured response
       if (result.actionType === 'CREATE_TASK' && result.createTaskData) {
         const newTask = await createTask({
           title: result.createTaskData.title,
@@ -170,7 +170,7 @@ export const CadenceAISheet: React.FC<CadenceAISheetProps> = ({
                         },
                       ]}
                     >
-                      ✨ Cadence AI (Gemini 2.5)
+                      ✨ Cadence AI
                     </Text>
                   </View>
 
@@ -202,7 +202,7 @@ export const CadenceAISheet: React.FC<CadenceAISheetProps> = ({
                   <View style={styles.loadingRow}>
                     <ActivityIndicator size="small" color={theme.primaryOlive} />
                     <Text style={[styles.loadingText, { color: theme.secondaryText, fontFamily: FONTS.urbanistMedium }]}>
-                      Consulting Gemini chronobiology model...
+                      Consulting Cadence AI chronobiology model...
                     </Text>
                   </View>
                 )}

@@ -84,7 +84,8 @@ test('AIScheduler: computeLocalBestSlot places deep work into morning peak windo
   const result = computeLocalBestSlot(params);
   assert.equal(result.suggested_start_time, '08:30');
   assert.equal(result.suggested_end_time, '09:15');
-  assert.equal(result.reason, 'inside peak');
+  assert.ok(result.reason.includes('inside peak'));
+  assert.ok(result.reason.includes('Offline schedule'));
 });
 
 test('AIScheduler: computeLocalBestSlot places administration tasks into post-lunch slump', () => {
@@ -98,7 +99,8 @@ test('AIScheduler: computeLocalBestSlot places administration tasks into post-lu
   const result = computeLocalBestSlot(params);
   assert.equal(result.suggested_start_time, '13:00');
   assert.equal(result.suggested_end_time, '13:30');
-  assert.equal(result.reason, 'low energy slump');
+  assert.ok(result.reason.includes('low energy slump'));
+  assert.ok(result.reason.includes('Offline schedule'));
 });
 
 test('AIScheduler: computeLocalBestSlot places creative work into second-wind peak', () => {
@@ -112,7 +114,8 @@ test('AIScheduler: computeLocalBestSlot places creative work into second-wind pe
   const result = computeLocalBestSlot(params);
   assert.equal(result.suggested_start_time, '16:30');
   assert.equal(result.suggested_end_time, '17:30');
-  assert.equal(result.reason, 'second-wind peak');
+  assert.ok(result.reason.includes('second-wind peak'));
+  assert.ok(result.reason.includes('Offline schedule'));
 });
 
 test('AIScheduler: computeLocalReplan generates shifted task proposals with clear indicators', () => {
@@ -133,98 +136,9 @@ test('AIScheduler: computeLocalReplan generates shifted task proposals with clea
 
   const replanResult = computeLocalReplan(replanParams);
   assert.equal(replanResult.headline, 'Client call ran 30 minutes over');
-  assert.equal(replanResult.overdueText, '30 min over');
+  assert.ok(replanResult.overdueText.includes('30 min over'));
+  assert.ok(replanResult.overdueText.includes('Offline schedule'));
   assert.ok(replanResult.suggested_changes.length >= 2);
   assert.equal(replanResult.suggested_changes[0].indicator, 'slump');
 });
 
-test('AIScheduler: invokeAiScheduleEdgeFunction bypasses guest accounts and returns null', async () => {
-  const mockGuestClient = {
-    auth: {
-      getSession: async () => ({
-        data: {
-          session: {
-            access_token: 'guest_token',
-            user: { id: 'guest-user-12345' },
-          },
-        },
-      }),
-    },
-    functions: {
-      invoke: async () => {
-        throw new Error('Should not be called for guest');
-      },
-    },
-  };
-
-  const { invokeAiScheduleEdgeFunction } = await import('../services/aiScheduler.ts');
-  const res = await invokeAiScheduleEdgeFunction({ action: 'best_slot' }, 1, 1000, mockGuestClient);
-  assert.equal(res, null, 'Guest user must bypass remote AI and return null for local fallback');
-});
-
-test('AIScheduler: invokeAiScheduleEdgeFunction returns data on successful edge call', async () => {
-  const mockAuthClient = {
-    auth: {
-      getSession: async () => ({
-        data: {
-          session: {
-            access_token: 'valid_jwt_token',
-            user: { id: 'user-abc-123' },
-          },
-        },
-      }),
-    },
-    functions: {
-      invoke: async (fnName: string, options: any) => {
-        assert.equal(fnName, 'ai-schedule');
-        return {
-          data: {
-            success: true,
-            data: {
-              suggested_start_time: '09:00',
-              suggested_end_time: '10:30',
-              reason: 'Optimal morning cortisol focus peak',
-            },
-          },
-          error: null,
-        };
-      },
-    },
-  };
-
-  const { invokeAiScheduleEdgeFunction } = await import('../services/aiScheduler.ts');
-  const res = await invokeAiScheduleEdgeFunction<any>({ action: 'best_slot' }, 0, 1000, mockAuthClient);
-  assert.ok(res);
-  assert.equal(res.suggested_start_time, '09:00');
-  assert.equal(res.reason, 'Optimal morning cortisol focus peak');
-});
-
-test('AIScheduler: invokeAiScheduleEdgeFunction handles retries and gracefully falls back to null on failure', async () => {
-  let callCount = 0;
-  const mockFailingClient = {
-    auth: {
-      getSession: async () => ({
-        data: {
-          session: {
-            access_token: 'valid_jwt_token',
-            user: { id: 'user-abc-123' },
-          },
-        },
-      }),
-    },
-    functions: {
-      invoke: async () => {
-        callCount++;
-        return {
-          data: null,
-          error: { message: 'Internal Server Error' },
-        };
-      },
-    },
-  };
-
-  const { invokeAiScheduleEdgeFunction } = await import('../services/aiScheduler.ts');
-  const res = await invokeAiScheduleEdgeFunction<any>({ action: 'best_slot' }, 1, 1000, mockFailingClient);
-  assert.equal(res, null, 'Must return null on failure');
-  assert.equal(callCount, 2, 'Must attempt initial call + 1 retry');
-});

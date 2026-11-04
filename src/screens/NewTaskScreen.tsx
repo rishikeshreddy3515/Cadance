@@ -47,7 +47,7 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
   });
   const [isLoadingBestSlot, setIsLoadingBestSlot] = useState(false);
 
-  // Debounced Gemini call whenever duration or activity changes
+  // Debounced Cadence AI call whenever duration or activity changes
   useEffect(() => {
     let isMounted = true;
     setIsLoadingBestSlot(true);
@@ -400,7 +400,7 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
             </View>
 
             <Text style={[styles.aiReasonText, { color: theme.secondaryText, fontFamily: FONTS.urbanistRegular }]}>
-              {isLoadingBestSlot ? 'Consulting Gemini chronobiology engine...' : bestSlot.reason}
+              {isLoadingBestSlot ? 'Consulting Cadence AI chronobiology engine...' : bestSlot.reason}
             </Text>
           </View>
 

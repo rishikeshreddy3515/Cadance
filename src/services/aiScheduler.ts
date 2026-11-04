@@ -154,7 +154,7 @@ export async function invokeAiScheduleEdgeFunction<T>(
   // Ensure active authenticated session exists (guests bypass to local fallback)
   try {
     const { data: { session } } = await supabase.auth.getSession();
-    if (!session?.access_token || session.user?.id === 'guest-user-12345') {
+    if (!session?.access_token || session.user?.id === 'guest-user-12345' || (session.user as any)?.is_anonymous) {
       return null;
     }
   } catch {
@@ -211,6 +211,31 @@ export async function invokeAiScheduleEdgeFunction<T>(
 /**
  * Fallback Chronobiology slot calculator when offline, unauthenticated, or API limit reached
  */
+export type AiNoticeListener = (message: string) => void;
+let aiNoticeListeners: AiNoticeListener[] = [];
+
+/**
+ * Register a non-blocking listener for AI offline/fallback status notices.
+ */
+export function subscribeAiNotice(listener: AiNoticeListener): () => void {
+  aiNoticeListeners.push(listener);
+  return () => {
+    aiNoticeListeners = aiNoticeListeners.filter((l) => l !== listener);
+  };
+}
+
+export function emitAiNotice(message: string): void {
+  for (const listener of aiNoticeListeners) {
+    try {
+      listener(message);
+    } catch {}
+  }
+}
+
+/**
+ * Fallback Best Slot calculator when offline, unauthenticated, or API limit reached.
+ * Uses strict circadian phase anchors.
+ */
 export function computeLocalBestSlot(params: BestSlotParams): BestSlotResult {
   const { category, durationMinutes, routine } = params;
   const phases = calculateCircadianPhases(routine);
@@ -218,50 +243,52 @@ export function computeLocalBestSlot(params: BestSlotParams): BestSlotResult {
   const slumpStart = phases.postprandialDip.start || '13:30';
   const secondWind = routine.secondWindStart || phases.afternoonPeak.start || '16:00';
 
+  emitAiNotice('Using offline schedule');
+
   switch (category) {
     case 'deep_work':
     case 'learning':
       return {
         suggested_start_time: morningPeakStart,
         suggested_end_time: addMinutesToTime(morningPeakStart, durationMinutes),
-        reason: 'inside peak',
+        reason: 'inside peak • Offline schedule',
       };
     case 'creative_work':
       return {
         suggested_start_time: secondWind,
         suggested_end_time: addMinutesToTime(secondWind, durationMinutes),
-        reason: 'second-wind peak',
+        reason: 'second-wind peak • Offline schedule',
       };
     case 'exercise':
       return {
         suggested_start_time: '17:30',
         suggested_end_time: addMinutesToTime('17:30', durationMinutes),
-        reason: 'peak strength window',
+        reason: 'peak strength window • Offline schedule',
       };
     case 'administration':
       return {
         suggested_start_time: slumpStart,
         suggested_end_time: addMinutesToTime(slumpStart, durationMinutes),
-        reason: 'low energy slump',
+        reason: 'low energy slump • Offline schedule',
       };
     case 'recovery':
       return {
         suggested_start_time: '13:00',
         suggested_end_time: addMinutesToTime('13:00', durationMinutes),
-        reason: 'recovery recharge',
+        reason: 'recovery recharge • Offline schedule',
       };
     case 'meals':
       return {
         suggested_start_time: '12:30',
         suggested_end_time: addMinutesToTime('12:30', durationMinutes),
-        reason: 'metabolic window',
+        reason: 'metabolic window • Offline schedule',
       };
     case 'personal':
     default:
       return {
         suggested_start_time: '18:30',
         suggested_end_time: addMinutesToTime('18:30', durationMinutes),
-        reason: 'evening wrap',
+        reason: 'evening wrap • Offline schedule',
       };
   }
 }
@@ -271,10 +298,11 @@ export function computeLocalBestSlot(params: BestSlotParams): BestSlotResult {
  */
 export function computeLocalReplan(params: ReplanParams): ReplanResult {
   const overdueMins = params.overdueMinutes || 30;
+  emitAiNotice('Using offline schedule');
 
   return {
     headline: params.triggerReason || 'Design review ran 30 min over',
-    overdueText: `${overdueMins} min over`,
+    overdueText: `${overdueMins} min over • Offline schedule`,
     suggested_changes: [
       {
         title: 'Inbox and admin',
@@ -374,7 +402,8 @@ export const aiScheduler = {
     }));
 
     const payload = {
-      action: 'command',
+      action: 'ask',
+      prompt: userPrompt,
       userPrompt,
       derivedRoutine: minimizedRoutine,
       existingTasks: sanitizedTasks,
@@ -385,12 +414,14 @@ export const aiScheduler = {
       return edgeResult;
     }
 
+    emitAiNotice('Using offline schedule');
+
     // High-fidelity fallback heuristic for offline/guest/error state
     const lower = userPrompt.toLowerCase();
     if (lower.includes('replan') || lower.includes('overrun') || lower.includes('behind')) {
       return {
         actionType: 'REPLAN',
-        message: 'Opening Cadence Replan to optimize your schedule around the overrun.',
+        message: 'Opening Cadence Replan to optimize your schedule around the overrun. (Using offline schedule)',
         replanReason: userPrompt,
       };
     }
@@ -398,7 +429,7 @@ export const aiScheduler = {
     if (lower.includes('push') || lower.includes('shift') || lower.includes('delay')) {
       return {
         actionType: 'RESCHEDULE_TASK',
-        message: 'Shifted your afternoon tasks back by 30 minutes to buffer your schedule.',
+        message: 'Shifted your afternoon tasks back by 30 minutes to buffer your schedule. (Using offline schedule)',
         rescheduleData: {
           taskQuery: lower.includes('admin') ? 'admin' : 'inbox',
           shiftMinutes: 30,
@@ -409,7 +440,7 @@ export const aiScheduler = {
     if (lower.includes('schedule') || lower.includes('deep work') || lower.includes('block') || lower.includes('task')) {
       return {
         actionType: 'CREATE_TASK',
-        message: 'Scheduled 45 minutes of Deep Work in your morning peak at 09:10.',
+        message: 'Scheduled 45 minutes of Deep Work in your morning peak at 09:10. (Using offline schedule)',
         createTaskData: {
           title: lower.includes('product spec') ? 'Write product spec' : 'Deep work block',
           durationMinutes: 45,
@@ -422,7 +453,21 @@ export const aiScheduler = {
 
     return {
       actionType: 'GENERAL_ADVICE',
-      message: `Your readiness is ${context.readinessScore || 82}%. Your morning peak focus runs until 11:00, optimal for high-cognitive tasks, followed by a post-lunch slump at 13:30.`,
+      message: `Your readiness is ${context.readinessScore || 82}%. Your morning peak focus runs until 11:00, optimal for high-cognitive tasks, followed by a post-lunch slump at 13:30. (Using offline schedule)`,
     };
+  },
+
+  /**
+   * Action: ask matching Edge Function action
+   */
+  async ask(
+    prompt: string,
+    context: {
+      routine: RoutineModel;
+      tasks: any[];
+      readinessScore?: number;
+    }
+  ): Promise<AiCommandResult> {
+    return this.executeNaturalLanguageCommand(prompt, context);
   },
 };

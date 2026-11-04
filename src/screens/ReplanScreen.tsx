@@ -185,12 +185,12 @@ export const ReplanScreen: React.FC<ReplanScreenProps> = ({
             <View style={styles.loadingContainer}>
               <ActivityIndicator size="large" color={theme.primaryOlive} />
               <Text style={[styles.loadingText, { color: theme.secondaryText, fontFamily: FONTS.urbanistMedium }]}>
-                Cadence AI is chronobiologically optimizing your schedule with Gemini...
+                Cadence AI is chronobiologically optimizing your schedule...
               </Text>
             </View>
           )}
 
-          {/* Dynamically Rendered Diff Cards from Gemini */}
+          {/* Dynamically Rendered Diff Cards from Cadence AI */}
           {!isLoading &&
             replanData?.suggested_changes?.map((change, index) => {
               const dotColor =

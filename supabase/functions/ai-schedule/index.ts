@@ -12,7 +12,7 @@ const corsHeaders = {
 };
 
 // ============================================================================
-// 1. Zod Schemas for Input Validation
+// 1. Zod Schemas for Inbound Input Validation (Strict Capping)
 // ============================================================================
 
 const DerivedRoutineSchema = z.object({
@@ -43,7 +43,7 @@ const MinimizedTaskSlotSchema = z.object({
 
 const BestSlotRequestSchema = z.object({
   action: z.literal("best_slot"),
-  taskTitle: z.string().min(1).max(200),
+  taskTitle: z.string().min(1).max(120),
   category: z.enum([
     "deep_work",
     "creative_work",
@@ -57,7 +57,7 @@ const BestSlotRequestSchema = z.object({
   durationMinutes: z.number().int().min(5).max(480),
   currentDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   derivedRoutine: DerivedRoutineSchema,
-  existingSlots: z.array(MinimizedTaskSlotSchema).default([]),
+  existingSlots: z.array(MinimizedTaskSlotSchema).max(30).default([]),
 });
 
 const ReplanRequestSchema = z.object({
@@ -66,37 +66,49 @@ const ReplanRequestSchema = z.object({
   overdueMinutes: z.number().int().min(1).max(360),
   currentDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   derivedRoutine: DerivedRoutineSchema,
-  remainingSchedule: z.array(
-    z.object({
-      id: z.string().optional(),
-      title: z.string().max(120),
-      category: z.string().optional(),
-      scheduledStartTime: z.string().optional(),
-      scheduledEndTime: z.string().optional(),
-      durationMinutes: z.number().optional(),
-      priority: z.string().optional(),
-    })
-  ),
+  remainingSchedule: z
+    .array(
+      z.object({
+        id: z.string().optional(),
+        title: z.string().max(120),
+        category: z.string().optional(),
+        scheduledStartTime: z.string().optional(),
+        scheduledEndTime: z.string().optional(),
+        durationMinutes: z.number().optional(),
+        priority: z.string().optional(),
+      })
+    )
+    .max(30),
 });
 
-const CommandRequestSchema = z.object({
-  action: z.literal("command"),
-  userPrompt: z.string().min(1).max(500),
-  derivedRoutine: DerivedRoutineSchema,
-  existingTasks: z.array(
-    z.object({
-      id: z.string().optional(),
-      title: z.string().max(120),
-      time: z.string().optional(),
-      category: z.string().optional(),
-    })
-  ).default([]),
-});
+const AskRequestSchema = z
+  .object({
+    action: z.enum(["ask", "command"]),
+    prompt: z.string().min(1).max(500).optional(),
+    userPrompt: z.string().min(1).max(500).optional(),
+    derivedRoutine: DerivedRoutineSchema,
+    existingTasks: z
+      .array(
+        z.object({
+          id: z.string().optional(),
+          title: z.string().max(120),
+          time: z.string().optional(),
+          category: z.string().optional(),
+        })
+      )
+      .max(30)
+      .default([]),
+  })
+  .refine(
+    (data) => Boolean((data.prompt && data.prompt.trim()) || (data.userPrompt && data.userPrompt.trim())),
+    { message: "Either prompt or userPrompt must be provided and non-empty" }
+  );
 
-const RequestPayloadSchema = z.discriminatedUnion("action", [
+// Union on action type
+const RequestPayloadSchema = z.union([
   BestSlotRequestSchema,
   ReplanRequestSchema,
-  CommandRequestSchema,
+  AskRequestSchema,
 ]);
 
 // ============================================================================
@@ -110,28 +122,28 @@ const BestSlotOutputSchema = z.object({
 });
 
 const ReplanOutputSchema = z.object({
-  headline: z.string(),
-  overdueText: z.string(),
+  headline: z.string().max(200),
+  overdueText: z.string().max(100),
   suggested_changes: z.array(
     z.object({
       taskId: z.string().optional(),
-      title: z.string(),
+      title: z.string().max(120),
       originalStartTime: z.string(),
       newStartTime: z.string(),
-      reason: z.string(),
+      reason: z.string().max(300),
       category: z.string().optional(),
       indicator: z.enum(["peak", "slump", "meal", "caffeineCutoff", "secondWind"]),
     })
   ),
 });
 
-const CommandOutputSchema = z.object({
+const AskOutputSchema = z.object({
   actionType: z.enum(["CREATE_TASK", "RESCHEDULE_TASK", "REPLAN", "GENERAL_ADVICE"]),
-  message: z.string(),
+  message: z.string().max(500),
   createTaskData: z
     .object({
-      title: z.string(),
-      durationMinutes: z.number(),
+      title: z.string().max(120),
+      durationMinutes: z.number().int().min(5).max(480),
       category: z.string(),
       suggestedStartTime: z.string(),
       priority: z.enum(["urgent", "high", "medium", "low"]).optional(),
@@ -139,120 +151,119 @@ const CommandOutputSchema = z.object({
     .optional(),
   rescheduleData: z
     .object({
-      taskQuery: z.string(),
-      shiftMinutes: z.number(),
+      taskQuery: z.string().max(120),
+      shiftMinutes: z.number().int(),
     })
     .optional(),
-  replanReason: z.string().optional(),
+  replanReason: z.string().max(200).optional(),
 });
 
 // ============================================================================
-// 3. Gemini System Prompt & Ordered Fallback Calling
+// 3. Prompt Construction & System Instructions
 // ============================================================================
 
-const CADENCE_SYSTEM_PROMPT = `You are CADENCE AI, an elite chronobiology and circadian rhythm scheduler.
-Your purpose is to schedule and replan human tasks strictly in harmony with their biological circadian energy curves:
-- Deep Work ('deep_work') & Learning ('learning'): Strictly align with the user's high-cognitive Energy Peak windows.
-- Creative Work ('creative_work'): Best placed in second-wind peak or morning peak.
-- Administration ('administration') & Routine tasks: Best placed in post-lunch Circadian Slump window or low-energy afternoon dips.
-- Recovery ('recovery'): Rest, walks, and breathwork belong in post-lunch slump or evening wind-down. NEVER delete, overwrite, or eliminate recovery blocks.
-- Exercise ('exercise'): Best in late afternoon peak body temperature/strength or early morning.
-- Meals ('meals'): Physiological cadence (Breakfast, Lunch, Dinner).
-- Personal ('personal'): Evening wind-down.
+const CADENCE_SYSTEM_PROMPT = `You are the Cadence Chronobiology Scheduling Engine.
+You schedule tasks aligned to human circadian biology and alertness curves.
+Honest positioning: Cadence ESTIMATES biological rhythms from daily routine and habits. It is a productivity optimizer, NOT a medical diagnostic tool.
 
-Always return raw, valid JSON matching the requested schema. Do not include markdown codeblocks or conversational filler.`;
+Rules:
+1. Deep work & complex problem solving belongs in the Morning Peak or Second Wind peak.
+2. Low-energy admin, routine email, and inbox sorting belongs in the Postprandial Slump.
+3. Creative work belongs in the Second Wind or late morning.
+4. Meals should align with the metabolic midday window.
+5. High intensity exercise belongs in the afternoon peak before wind-down.
+6. Avoid scheduling demanding tasks during wind-down or after bedtime.
+7. Return raw JSON ONLY without any markdown decoration, explanation, or code fences.`;
 
-function buildPrompt(data: z.infer<typeof RequestPayloadSchema>): string {
-  if (data.action === "best_slot") {
-    return `Find the single chronobiologically optimal start time for this task today (${data.currentDate || "today"}):
-- Task Title: "${data.taskTitle}"
-- Category: "${data.category}"
-- Duration: ${data.durationMinutes} minutes
+function buildBestSlotPrompt(payload: z.infer<typeof BestSlotRequestSchema>): string {
+  const { taskTitle, category, durationMinutes, derivedRoutine, existingSlots } = payload;
+  return `Find the single best starting time slot for this task:
+Task: "${taskTitle}"
+Category: ${category}
+Duration: ${durationMinutes} minutes
+Circadian Windows:
+- Wake time: ${derivedRoutine.wakeTime}
+- Morning Peak Focus: ${derivedRoutine.morningPeak.start} - ${derivedRoutine.morningPeak.end}
+- Postprandial Slump: ${derivedRoutine.slump.start} - ${derivedRoutine.slump.end}
+- Second Wind Peak: ${derivedRoutine.secondWind.start} - ${derivedRoutine.secondWind.end}
+- Caffeine Cutoff: ${derivedRoutine.caffeineCutoff}
+- Sleep time: ${derivedRoutine.sleepTime}
 
-User's Biological Windows:
-- Morning Peak Focus: ${data.derivedRoutine.morningPeak.start} - ${data.derivedRoutine.morningPeak.end}
-- Post-Lunch Slump: ${data.derivedRoutine.slump.start} - ${data.derivedRoutine.slump.end}
-- Second-Wind Focus: ${data.derivedRoutine.secondWind.start} - ${data.derivedRoutine.secondWind.end}
-- Caffeine Cutoff: ${data.derivedRoutine.caffeineCutoff}
-- Evening Wind-down: ${data.derivedRoutine.windDownTime}
+Existing Committed Tasks:
+${existingSlots.map((s) => `- ${s.title}: ${s.startTime || 'unknown'} to ${s.endTime || 'unknown'}`).join('\n') || 'None'}
 
-Existing Busy Slots:
-${JSON.stringify(data.existingSlots, null, 2)}
-
-Return a JSON object with this exact schema:
+Return strictly JSON matching:
 {
   "suggested_start_time": "HH:MM",
   "suggested_end_time": "HH:MM",
-  "reason": "concise lowercase explanation (e.g., 'inside morning peak', 'placed in second-wind focus', 'buffered after slump')"
+  "reason": "short explanation citing biological window (e.g. inside peak focus)"
 }`;
-  }
+}
 
-  if (data.action === "replan") {
-    return `A scheduling slip occurred: "${data.triggerReason}".
-Slip duration: ${data.overdueMinutes} minutes.
+function buildReplanPrompt(payload: z.infer<typeof ReplanRequestSchema>): string {
+  const { triggerReason, overdueMinutes, derivedRoutine, remainingSchedule } = payload;
+  return `The user experienced a schedule overrun:
+Reason: "${triggerReason}" (${overdueMinutes} minutes over).
 
-User's Biological Windows:
-- Morning Peak: ${data.derivedRoutine.morningPeak.start} - ${data.derivedRoutine.morningPeak.end}
-- Post-Lunch Slump: ${data.derivedRoutine.slump.start} - ${data.derivedRoutine.slump.end}
-- Second-Wind Focus: ${data.derivedRoutine.secondWind.start} - ${data.derivedRoutine.secondWind.end}
-- Caffeine Cutoff: ${data.derivedRoutine.caffeineCutoff}
-- Evening Wind-down: ${data.derivedRoutine.windDownTime}
+Circadian Windows:
+- Wake: ${derivedRoutine.wakeTime}, Bedtime: ${derivedRoutine.sleepTime}
+- Morning Peak: ${derivedRoutine.morningPeak.start} - ${derivedRoutine.morningPeak.end}
+- Slump: ${derivedRoutine.slump.start} - ${derivedRoutine.slump.end}
+- Second Wind: ${derivedRoutine.secondWind.start} - ${derivedRoutine.secondWind.end}
 
-Remaining Schedule:
-${JSON.stringify(data.remainingSchedule, null, 2)}
+Remaining Tasks:
+${remainingSchedule.map((t) => `- [${t.id || 'id'}] "${t.title}" (${t.category || 'work'}) at ${t.scheduledStartTime || 'unknown'} for ${t.durationMinutes || 30}m`).join('\n')}
 
-Instructions:
-1. Shift non-urgent tasks into later compatible windows.
-2. Strictly preserve all recovery and meal blocks.
-3. Align shifted deep work tasks with the second-wind peak or morning focus.
-4. Keep admin tasks in the slump or low-energy window.
-
-Return a JSON object with this exact schema:
+Replan remaining tasks by shifting them into appropriate circadian windows without overlapping.
+Return strictly JSON matching:
 {
-  "headline": "${data.triggerReason}",
-  "overdueText": "${data.overdueMinutes} min over",
+  "headline": "${triggerReason}",
+  "overdueText": "${overdueMinutes} min over",
   "suggested_changes": [
     {
-      "taskId": "id or string",
+      "taskId": "task id",
       "title": "task title",
       "originalStartTime": "HH:MM",
       "newStartTime": "HH:MM",
-      "reason": "concise explanation",
-      "indicator": "slump" | "peak" | "meal" | "caffeineCutoff" | "secondWind"
+      "reason": "chronobiological reason for shift",
+      "category": "category",
+      "indicator": "peak" | "slump" | "meal" | "caffeineCutoff" | "secondWind"
     }
   ]
 }`;
-  }
+}
 
-  // Action: command
-  return `The user gave this natural-language command to CADENCE AI:
-"${data.userPrompt}"
+function buildAskPrompt(payload: z.infer<typeof AskRequestSchema>): string {
+  const promptText = payload.prompt || payload.userPrompt || "";
+  const { derivedRoutine, existingTasks } = payload;
+  return `The user gave this scheduling instruction: "${promptText}".
 
-User's Biological Windows:
-- Morning Peak: ${data.derivedRoutine.morningPeak.start} - ${data.derivedRoutine.morningPeak.end}
-- Post-Lunch Slump: ${data.derivedRoutine.slump.start} - ${data.derivedRoutine.slump.end}
-- Second-Wind Focus: ${data.derivedRoutine.secondWind.start} - ${data.derivedRoutine.secondWind.end}
+Circadian Windows:
+- Wake: ${derivedRoutine.wakeTime}, Bedtime: ${derivedRoutine.sleepTime}
+- Peak: ${derivedRoutine.morningPeak.start} - ${derivedRoutine.morningPeak.end}
+- Slump: ${derivedRoutine.slump.start} - ${derivedRoutine.slump.end}
+- Second Wind: ${derivedRoutine.secondWind.start} - ${derivedRoutine.secondWind.end}
 
-Existing Tasks:
-${JSON.stringify(data.existingTasks, null, 2)}
+Current Tasks:
+${existingTasks.map((t) => `- "${t.title}" at ${t.time || 'unknown'}`).join('\n') || 'None'}
 
-Determine user intent and return a JSON object with one of the following schemas:
+Determine the intended action. Return strictly JSON matching ONE of:
 1. Schedule a task:
 {
   "actionType": "CREATE_TASK",
-  "message": "Friendly confirmation",
+  "message": "Confirmation text",
   "createTaskData": {
-    "title": "task title",
+    "title": "title",
     "durationMinutes": 45,
-    "category": "deep_work" | "creative_work" | "learning" | "exercise" | "recovery" | "meals" | "administration" | "personal",
+    "category": "deep_work",
     "suggestedStartTime": "HH:MM",
-    "priority": "urgent" | "high" | "medium" | "low"
+    "priority": "high"
   }
 }
 2. Reschedule/delay tasks:
 {
   "actionType": "RESCHEDULE_TASK",
-  "message": "Friendly confirmation",
+  "message": "Confirmation text",
   "rescheduleData": { "taskQuery": "keyword", "shiftMinutes": 30 }
 }
 3. Replan:
@@ -264,27 +275,29 @@ Determine user intent and return a JSON object with one of the following schemas
 4. General advice:
 {
   "actionType": "GENERAL_ADVICE",
-  "message": "Circadian guidance message"
+  "message": "Circadian guidance response"
 }`;
 }
 
+// ============================================================================
+// 4. Model Call with Fallback & Server-Side Header Auth
+// ============================================================================
+
 async function callGeminiWithFallback(apiKey: string, promptText: string): Promise<string> {
   const primaryModel = Deno.env.get("GEMINI_MODEL") || "gemini-2.5-flash";
-  const modelCandidates = [
-    primaryModel,
-    "gemini-1.5-flash",
-    "gemini-2.0-flash",
-    "gemini-1.5-pro",
-  ];
+  const fallbacksEnv = Deno.env.get("GEMINI_MODEL_FALLBACKS");
+  const fallbackModels = fallbacksEnv
+    ? fallbacksEnv.split(",").map((m) => m.trim()).filter(Boolean)
+    : ["gemini-2.0-flash", "gemini-1.5-flash", "gemini-1.5-pro"];
 
-  // Remove duplicates while preserving order
-  const uniqueModels = [...new Set(modelCandidates)];
+  const modelCandidates = [...new Set([primaryModel, ...fallbackModels])];
 
   let lastError: Error | null = null;
 
-  for (const model of uniqueModels) {
+  for (const model of modelCandidates) {
     try {
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+      // Key is passed strictly in request header 'x-goog-api-key', NEVER in the URL
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
 
       const payload = {
         system_instruction: {
@@ -303,38 +316,47 @@ async function callGeminiWithFallback(apiKey: string, promptText: string): Promi
 
       const res = await fetch(endpoint, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": apiKey,
+        },
         body: JSON.stringify(payload),
       });
 
       if (!res.ok) {
         const errorBody = await res.text();
-        // If model not found (404) or overloaded (503), try next fallback
-        if (res.status === 404 || res.status === 503) {
+        const isNotFound = res.status === 404 || errorBody.toLowerCase().includes("not found") || res.status === 503;
+
+        if (isNotFound && modelCandidates.indexOf(model) < modelCandidates.length - 1) {
           console.warn(`[ai-schedule] Model ${model} returned ${res.status}. Falling back to next candidate.`);
           lastError = new Error(`Model ${model} unavailable (${res.status}): ${errorBody}`);
           continue;
         }
-        throw new Error(`Gemini API error (${res.status}): ${errorBody}`);
+
+        throw new Error(`Gemini API error on model ${model} (${res.status}): ${errorBody}`);
       }
 
-      const json = await res.json();
-      const rawText = json?.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (!rawText) {
+      const responseJson = await res.json();
+      const candidateText = responseJson?.candidates?.[0]?.content?.parts?.[0]?.text;
+
+      if (!candidateText) {
         throw new Error(`Empty response generated by model ${model}`);
       }
 
-      return rawText;
+      return candidateText;
     } catch (err: any) {
       lastError = err;
-      console.warn(`[ai-schedule] Attempt with model ${model} failed:`, err.message);
+      if (modelCandidates.indexOf(model) < modelCandidates.length - 1) {
+        continue;
+      }
+      break;
     }
   }
 
-  throw lastError || new Error("All configured Gemini models failed");
+  throw lastError || new Error("All Gemini model candidates failed");
 }
 
-function cleanAndParseJson(raw: string): any {
+function cleanMarkdownJson(raw: string): any {
   let cleaned = raw.trim();
   if (cleaned.startsWith("```json")) {
     cleaned = cleaned.replace(/^```json\s*/, "").replace(/\s*```$/, "");
@@ -345,7 +367,7 @@ function cleanAndParseJson(raw: string): any {
 }
 
 // ============================================================================
-// 4. Main Edge Function Request Handler
+// 5. Main Edge Function Request Handler
 // ============================================================================
 
 serve(async (req: Request) => {
@@ -362,12 +384,12 @@ serve(async (req: Request) => {
 
     if (!geminiApiKey || geminiApiKey.trim() === "") {
       return new Response(
-        JSON.stringify({ error: "Server configuration error: GEMINI_API_KEY not configured" }),
+        JSON.stringify({ error: "Server configuration error: GEMINI_API_KEY secret not configured" }),
         { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
 
-    // 1. Verify Authentication JWT
+    // 1. Verify Caller JWT (Strictly reject anonymous and guest requests)
     const authHeader = req.headers.get("Authorization");
     if (!authHeader) {
       return new Response(
@@ -381,14 +403,14 @@ serve(async (req: Request) => {
     });
 
     const { data: { user }, error: authError } = await supabase.auth.getUser();
-    if (authError || !user) {
+    if (authError || !user || (user as any).is_anonymous || user.id === "guest-user-12345" || user.id.startsWith("guest")) {
       return new Response(
-        JSON.stringify({ error: "Unauthorized: Invalid session token" }),
+        JSON.stringify({ error: "Unauthorized: Anonymous and guest requests are not permitted to use Cadence AI" }),
         { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
 
-    // 2. Validate Request Body via Zod
+    // 2. Validate Request Body with Zod & Capped Sizes
     const rawBody = await req.json();
     const parseResult = RequestPayloadSchema.safeParse(rawBody);
     if (!parseResult.success) {
@@ -402,7 +424,7 @@ serve(async (req: Request) => {
     }
     const validatedData = parseResult.data;
 
-    // 3. Enforce Per-User Daily Rate Limit (Atomic RPC or Service Role insert)
+    // 3. Enforce Per-User Daily Rate Limit via Stored RPC
     const adminClient = createClient(supabaseUrl, supabaseServiceKey || supabaseAnonKey);
     const { data: rateData, error: rateError } = await adminClient.rpc(
       "check_and_increment_ai_rate_limit",
@@ -418,51 +440,97 @@ serve(async (req: Request) => {
       return new Response(
         JSON.stringify({
           error: "Daily AI scheduling limit reached (50 requests/day). Resets at midnight UTC.",
-          current_count: rateData[0].current_count,
+          remaining: 0,
         }),
-        {
-          status: 429,
-          headers: {
-            ...corsHeaders,
-            "Content-Type": "application/json",
-            "Retry-After": "3600",
-          },
-        }
+        { status: 429, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
 
-    // 4. Construct Prompt & Call Gemini with Fallbacks
-    const prompt = buildPrompt(validatedData);
-    const rawAiOutput = await callGeminiWithFallback(geminiApiKey, prompt);
-    const parsedOutput = cleanAndParseJson(rawAiOutput);
-
-    // 5. Validate AI Output against Action Zod Schema
-    let finalResult: any;
+    // 4. Construct Prompt Sending ONLY Derived Circadian Features
+    let promptText = "";
     if (validatedData.action === "best_slot") {
-      finalResult = BestSlotOutputSchema.parse(parsedOutput);
+      promptText = buildBestSlotPrompt(validatedData);
     } else if (validatedData.action === "replan") {
-      finalResult = ReplanOutputSchema.parse(parsedOutput);
+      promptText = buildReplanPrompt(validatedData);
     } else {
-      finalResult = CommandOutputSchema.parse(parsedOutput);
+      promptText = buildAskPrompt(validatedData);
     }
 
-    // 6. Return Typed Results
+    // 5. Invoke Gemini with Server-Side Key Header & Multi-Model Fallback
+    const rawAiOutput = await callGeminiWithFallback(geminiApiKey, promptText);
+
+    // 6. Parse and Validate Output with Action-Specific Zod Schema
+    let parsedJson: any;
+    try {
+      parsedJson = cleanMarkdownJson(rawAiOutput);
+    } catch {
+      return new Response(
+        JSON.stringify({
+          error: "Failed to parse model output as JSON",
+          raw: rawAiOutput,
+        }),
+        { status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
+    let validatedOutput: any;
+    if (validatedData.action === "best_slot") {
+      const outputCheck = BestSlotOutputSchema.safeParse(parsedJson);
+      if (!outputCheck.success) {
+        return new Response(
+          JSON.stringify({
+            error: "Model output failed schema validation",
+            code: "INVALID_AI_RESPONSE",
+            details: outputCheck.error.format(),
+          }),
+          { status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+      validatedOutput = outputCheck.data;
+    } else if (validatedData.action === "replan") {
+      const outputCheck = ReplanOutputSchema.safeParse(parsedJson);
+      if (!outputCheck.success) {
+        return new Response(
+          JSON.stringify({
+            error: "Model output failed schema validation",
+            code: "INVALID_AI_RESPONSE",
+            details: outputCheck.error.format(),
+          }),
+          { status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+      validatedOutput = outputCheck.data;
+    } else {
+      const outputCheck = AskOutputSchema.safeParse(parsedJson);
+      if (!outputCheck.success) {
+        return new Response(
+          JSON.stringify({
+            error: "Model output failed schema validation",
+            code: "INVALID_AI_RESPONSE",
+            details: outputCheck.error.format(),
+          }),
+          { status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+      validatedOutput = outputCheck.data;
+    }
+
+    // 7. Return Typed Successful Result
     return new Response(
       JSON.stringify({
         success: true,
-        action: validatedData.action,
-        data: finalResult,
+        data: validatedOutput,
       }),
       { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   } catch (err: any) {
-    console.error("[ai-schedule] Unhandled error:", err.message);
+    console.error("[ai-schedule] Unhandled exception:", err);
     return new Response(
       JSON.stringify({
-        error: "AI scheduling failed",
-        message: err.message || "Unknown error",
+        error: "Internal server error during AI scheduling",
+        message: err.message,
       }),
-      { status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   }
 });
