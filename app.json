@@ -51,6 +51,15 @@
           "calendarPermission": "Allow Cadence to read your calendar events and optionally add your scheduled tasks to your calendar."
         }
       ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow Cadence to select a timetable image from your photo library.",
+          "cameraPermission": "Allow Cadence to capture a photo of your class or work timetable.",
+          "microphonePermission": false
+        }
+      ],
+      "expo-document-picker",
       "react-native-health-connect"
     ]
   }

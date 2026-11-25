@@ -29,6 +29,8 @@ import {
   buildTaskEditPatch,
   TaskEditFormInput,
 } from '../utils/taskEditing';
+import { useTimetableStore } from './useTimetableStore';
+import { expandTimetableClassesForWindow } from '../utils/timetableParser';
 
 export interface TaskLifecycleHooks {
   onTaskSaved?: (task: Task) => void | Promise<void>;
@@ -504,6 +506,17 @@ export const useTaskStore = create<TaskState>((set, get) => ({
             startTime: ev.startTime,
             endTime: ev.endTime,
           })),
+        ...expandTimetableClassesForWindow(
+          useTimetableStore.getState().classes,
+          dateStr,
+          dateStr,
+          timeZone
+        ).map((ev) => ({
+          id: ev.id,
+          title: ev.title,
+          startTime: ev.startTime,
+          endTime: ev.endTime,
+        })),
       ];
 
       const best = findBestSlot({

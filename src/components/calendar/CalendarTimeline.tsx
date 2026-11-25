@@ -25,6 +25,7 @@ import Animated, {
 import { BottomSheetModal } from '@gorhom/bottom-sheet';
 import { useCalendarStore } from '../../store/useCalendarStore';
 import { useEnergyStore } from '../../store/useEnergyStore';
+import { useTimetableStore } from '../../store/useTimetableStore';
 import { CalendarEvent } from '../../types/calendar';
 import { TimelineEventCard } from './TimelineEventCard';
 import { EventDetailModal } from './EventDetailModal';
@@ -50,11 +51,13 @@ export const CalendarTimeline: React.FC = () => {
   const setZoomScale = useCalendarStore((s) => s.setZoomScale);
   const rescheduleEvent = useCalendarStore((s) => s.rescheduleEvent);
   const getDayViewEvents = useCalendarStore((s) => s.getDayViewEvents);
+  const _timetableClasses = useTimetableStore((s) => s.classes);
 
   // Energy & Circadian Store Subscriptions (Section 5.1 & Section 3.3.D)
   const energyTimelineSelector = useEnergyStore((s) => s.energyTimelineSelector);
   const circadianPhaseSelector = useEnergyStore((s) => s.circadianPhaseSelector);
 
+  void _timetableClasses;
   const dayEvents = getDayViewEvents();
   const isToday = selectedDateAtom === todayAtom;
   const energyCurve = energyTimelineSelector();

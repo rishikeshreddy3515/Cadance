@@ -16,8 +16,10 @@ import { DotMatrixBackground } from '../components/common/DotMatrixBackground';
 import { useTaskStore } from '../store/useTaskStore';
 import { useEnergyStore } from '../store/useEnergyStore';
 import { useCalendarStore } from '../store/useCalendarStore';
+import { useTimetableStore } from '../store/useTimetableStore';
 import { aiScheduler, ReplanResult } from '../services/aiScheduler';
 import { getDeviceTimezone, getLocalTimeParts } from '../utils/timezone';
+import { expandTimetableClassesForWindow } from '../utils/timetableParser';
 
 interface ReplanScreenProps {
   onClose?: () => void;
@@ -52,7 +54,13 @@ export const ReplanScreen: React.FC<ReplanScreenProps> = ({
       const timeZone = getDeviceTimezone();
       const nowParts = getLocalTimeParts(new Date(), timeZone);
       const remaining = tasksSnapshotRef.current.filter((t) => !t.isCompleted);
-      const locked = eventsSnapshotRef.current
+      const timetableToday = expandTimetableClassesForWindow(
+        useTimetableStore.getState().classes,
+        nowParts.dateStr,
+        nowParts.dateStr,
+        timeZone
+      );
+      const locked = [...eventsSnapshotRef.current, ...timetableToday]
         .filter((ev) => !ev.isAllDay && (ev.source === 'google_calendar' || ev.isLocked))
         .map((ev) => ({
           id: ev.id,

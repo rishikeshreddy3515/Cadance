@@ -1,5 +1,5 @@
 import React, { forwardRef, useMemo } from 'react';
-import { StyleSheet, Text, View, TouchableOpacity } from 'react-native';
+import { StyleSheet, Text, View, TouchableOpacity, Alert } from 'react-native';
 import {
   BottomSheetModal,
   BottomSheetView,
@@ -8,6 +8,8 @@ import {
 import { CalendarEvent } from '../../types/calendar';
 import { useCalendarStore } from '../../store/useCalendarStore';
 import { useTaskStore } from '../../store/useTaskStore';
+import { useTimetableStore } from '../../store/useTimetableStore';
+import { addMinutesToTime, getDeviceTimezone, utcIsoToLocalParts } from '../../utils/timezone';
 
 interface EventDetailModalProps {
   event: CalendarEvent | null;
@@ -107,7 +109,9 @@ export const EventDetailModal = forwardRef<BottomSheetModal, EventDetailModalPro
                 ]}
               />
               <Text style={styles.calendarName}>
-                {calendar?.name || 'Calendar Event'}
+                {event.id.startsWith('tt-')
+                  ? '🔒 Locked Weekly Class'
+                  : calendar?.name || 'Calendar Event'}
               </Text>
             </View>
 
@@ -143,67 +147,135 @@ export const EventDetailModal = forwardRef<BottomSheetModal, EventDetailModalPro
             ) : null}
           </View>
 
-          {/* Quick Rescheduling Actions */}
+          {/* Quick Rescheduling or Timetable Class Actions */}
           <View style={styles.actionsContainer}>
-            <Text style={styles.actionsLabel}>Quick Reschedule</Text>
-            <View style={styles.buttonsRow}>
-              <TouchableOpacity
-                style={styles.actionButton}
-                onPress={() => handleShift(-30)}
-              >
-                <Text style={styles.actionButtonText}>− 30 min</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.actionButton}
-                onPress={() => handleShift(-15)}
-              >
-                <Text style={styles.actionButtonText}>− 15 min</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.actionButton}
-                onPress={() => handleShift(15)}
-              >
-                <Text style={styles.actionButtonText}>+ 15 min</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.actionButton}
-                onPress={() => handleShift(30)}
-              >
-                <Text style={styles.actionButtonText}>+ 30 min</Text>
-              </TouchableOpacity>
-            </View>
+            {event.id.startsWith('tt-') ? (
+              <>
+                <Text style={styles.actionsLabel}>Timetable Class Options</Text>
+                <View style={styles.buttonsRow}>
+                  <TouchableOpacity
+                    style={styles.actionButton}
+                    onPress={() => {
+                      const clsId = event.metadata?.timetableClassId;
+                      const occDate = event.metadata?.occurrenceDate;
+                      if (clsId && occDate) {
+                        void useTimetableStore.getState().skipOccurrenceDate(clsId, occDate);
+                      }
+                      onClose();
+                    }}
+                  >
+                    <Text style={styles.actionButtonText}>Skip This Date</Text>
+                  </TouchableOpacity>
 
-            {event.id.startsWith('event-task-') && (
-              <View style={[styles.buttonsRow, { marginTop: 10 }]}>
-                <TouchableOpacity
-                  accessibilityRole="button"
-                  accessibilityLabel="Edit linked task"
-                  style={[styles.actionButton, { backgroundColor: '#1F3A2E', borderColor: '#38E1B0' }]}
-                  onPress={() => {
-                    const taskId = event.id.replace(/^event-task-/, '');
-                    const task = useTaskStore.getState().tasks.find((t) => t.id === taskId);
-                    onClose();
-                    if (task) {
-                      useTaskStore.getState().requestEditTask(task);
-                    }
-                  }}
-                >
-                  <Text style={[styles.actionButtonText, { color: '#38E1B0' }]}>Edit Task</Text>
-                </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.actionButton}
+                    onPress={() => {
+                      const clsId = event.metadata?.timetableClassId;
+                      const occDate = event.metadata?.occurrenceDate;
+                      const tz = getDeviceTimezone();
+                      const sParts = utcIsoToLocalParts(event.startTime, tz);
+                      const eParts = utcIsoToLocalParts(event.endTime, tz);
+                      if (clsId && occDate && sParts && eParts) {
+                        void useTimetableStore.getState().editSingleOccurrence(clsId, occDate, {
+                          startTime: addMinutesToTime(sParts.hhmm, 15),
+                          endTime: addMinutesToTime(eParts.hhmm, 15),
+                        });
+                      }
+                      onClose();
+                    }}
+                  >
+                    <Text style={styles.actionButtonText}>+15m Today Only</Text>
+                  </TouchableOpacity>
 
-                <TouchableOpacity
-                  accessibilityRole="button"
-                  accessibilityLabel="Duplicate linked task"
-                  style={styles.actionButton}
-                  onPress={() => {
-                    const taskId = event.id.replace(/^event-task-/, '');
-                    void useTaskStore.getState().duplicateTask(taskId);
-                    onClose();
-                  }}
-                >
-                  <Text style={styles.actionButtonText}>Duplicate</Text>
-                </TouchableOpacity>
-              </View>
+                  <TouchableOpacity
+                    style={[styles.actionButton, { borderColor: '#EF4444' }]}
+                    onPress={() => {
+                      const clsId = event.metadata?.timetableClassId;
+                      if (!clsId) return;
+                      Alert.alert(
+                        'Delete Recurring Class',
+                        `Remove "${event.title}" from your weekly timetable?`,
+                        [
+                          { text: 'Cancel', style: 'cancel' },
+                          {
+                            text: 'Delete Class',
+                            style: 'destructive',
+                            onPress: () => {
+                              void useTimetableStore.getState().deleteClass(clsId);
+                              onClose();
+                            },
+                          },
+                        ]
+                      );
+                    }}
+                  >
+                    <Text style={[styles.actionButtonText, { color: '#EF4444' }]}>Delete Class</Text>
+                  </TouchableOpacity>
+                </View>
+              </>
+            ) : (
+              <>
+                <Text style={styles.actionsLabel}>Quick Reschedule</Text>
+                <View style={styles.buttonsRow}>
+                  <TouchableOpacity
+                    style={styles.actionButton}
+                    onPress={() => handleShift(-30)}
+                  >
+                    <Text style={styles.actionButtonText}>− 30 min</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.actionButton}
+                    onPress={() => handleShift(-15)}
+                  >
+                    <Text style={styles.actionButtonText}>− 15 min</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.actionButton}
+                    onPress={() => handleShift(15)}
+                  >
+                    <Text style={styles.actionButtonText}>+ 15 min</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.actionButton}
+                    onPress={() => handleShift(30)}
+                  >
+                    <Text style={styles.actionButtonText}>+ 30 min</Text>
+                  </TouchableOpacity>
+                </View>
+
+                {event.id.startsWith('event-task-') && (
+                  <View style={[styles.buttonsRow, { marginTop: 10 }]}>
+                    <TouchableOpacity
+                      accessibilityRole="button"
+                      accessibilityLabel="Edit linked task"
+                      style={[styles.actionButton, { backgroundColor: '#1F3A2E', borderColor: '#38E1B0' }]}
+                      onPress={() => {
+                        const taskId = event.id.replace(/^event-task-/, '');
+                        const task = useTaskStore.getState().tasks.find((t) => t.id === taskId);
+                        onClose();
+                        if (task) {
+                          useTaskStore.getState().requestEditTask(task);
+                        }
+                      }}
+                    >
+                      <Text style={[styles.actionButtonText, { color: '#38E1B0' }]}>Edit Task</Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      accessibilityRole="button"
+                      accessibilityLabel="Duplicate linked task"
+                      style={styles.actionButton}
+                      onPress={() => {
+                        const taskId = event.id.replace(/^event-task-/, '');
+                        void useTaskStore.getState().duplicateTask(taskId);
+                        onClose();
+                      }}
+                    >
+                      <Text style={styles.actionButtonText}>Duplicate</Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
+              </>
             )}
           </View>
         </BottomSheetView>

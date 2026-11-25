@@ -8,6 +8,8 @@ import {
   utcIsoToLocalParts,
 } from '../utils/timezone';
 import type { DeviceCalendarSyncStatus } from '../services/deviceCalendar';
+import { useTimetableStore } from './useTimetableStore';
+import { expandTimetableClassesForWindow } from '../utils/timetableParser';
 
 export const getTodayDateString = (): string => {
   return getLocalDateString(new Date(), getDeviceTimezone());
@@ -324,7 +326,14 @@ export const useCalendarStore = create<CalendarState>((set, get) => ({
 
   getDayViewEvents: () => {
     const { events, selectedDateAtom, visibleCalendarIdsAtom } = get();
-    return dayViewSelector(events, selectedDateAtom, visibleCalendarIdsAtom);
+    const timetableClasses = useTimetableStore.getState().classes;
+    const timetableEvents = expandTimetableClassesForWindow(
+      timetableClasses,
+      selectedDateAtom,
+      selectedDateAtom,
+      getDeviceTimezone()
+    );
+    return dayViewSelector([...events, ...timetableEvents], selectedDateAtom, visibleCalendarIdsAtom);
   },
 
   getAllDayEventsForDay: () => {

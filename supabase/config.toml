@@ -16,3 +16,6 @@ enable_signup = true
 
 [functions.ai-schedule]
 verify_jwt = true
+
+[functions.parse-timetable]
+verify_jwt = true

@@ -23,6 +23,7 @@ import { useSystemStore } from './src/store/useSystemStore';
 import { useEnergyStore } from './src/store/useEnergyStore';
 import { useTaskStore, registerTaskLifecycleHooks } from './src/store/useTaskStore';
 import { useCalendarStore } from './src/store/useCalendarStore';
+import { useTimetableStore } from './src/store/useTimetableStore';
 import { deviceCalendarService } from './src/services/deviceCalendar';
 import { useTheme } from './src/theme/useTheme';
 import { STORAGE_KEYS, storage } from './src/utils/storage';
@@ -61,6 +62,7 @@ export default function App() {
   const editingTaskRequest = useTaskStore((s) => s.editingTaskRequest);
   const requestEditTask = useTaskStore((s) => s.requestEditTask);
   const hydrateCalendar = useCalendarStore((s) => s.hydrate);
+  const hydrateTimetable = useTimetableStore((s) => s.hydrate);
 
   const [fontsLoaded] = useFonts({
     Urbanist_300Light,
@@ -147,6 +149,7 @@ export default function App() {
       useEnergyStore.getState().fetchDailyBiometrics();
       useTaskStore.getState().fetchTasks();
       useCalendarStore.getState().fetchCalendarData();
+      useTimetableStore.getState().fetchClasses();
     }
   }, [showAuthModal, authUser, authIsGuest]);
 
@@ -179,6 +182,7 @@ export default function App() {
           hydrateEnergy(),
           hydrateTasks(),
           hydrateCalendar(),
+          hydrateTimetable(),
         ]);
 
         const localDone = await storage.get<boolean>(STORAGE_KEYS.hasCompletedOnboarding);
@@ -216,7 +220,7 @@ export default function App() {
         unsubscribe();
       }
     };
-  }, [initializeAuth, hydrateSystem, hydrateEnergy, hydrateTasks, hydrateCalendar]);
+  }, [initializeAuth, hydrateSystem, hydrateEnergy, hydrateTasks, hydrateCalendar, hydrateTimetable]);
 
   useEffect(() => {
     if (hasCompletedOnboarding) {

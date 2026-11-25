@@ -38,6 +38,12 @@ export const STORAGE_KEYS = {
   tasksAtom: 'tasksAtom',
   taskProjectsAtom: 'taskProjectsAtom',
   taskLabelsAtom: 'taskLabelsAtom',
+  timetableClassesAtom: 'timetableClassesAtom',
+
+  // Notifications & Focus Session Atoms
+  notificationSettingsAtom: 'notificationSettingsAtom',
+  focusSessionsStatsAtom: 'focusSessionsStatsAtom',
+  activeFocusSessionAtom: 'activeFocusSessionAtom',
 
   // System State Keys (Section 5.1)
   featureFlagsAtom: 'featureFlagsAtom',

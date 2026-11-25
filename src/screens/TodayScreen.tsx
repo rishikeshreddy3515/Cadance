@@ -21,8 +21,10 @@ import { CadenceTabBar, NavTab } from '../navigation/CadenceTabBar';
 import { useEnergyStore } from '../store/useEnergyStore';
 import { useTaskStore } from '../store/useTaskStore';
 import { useCalendarStore } from '../store/useCalendarStore';
+import { useTimetableStore } from '../store/useTimetableStore';
 import { syncService, IntegrationStatusSummary } from '../services/syncService';
 import { classifyEventCategory } from '../utils/deviceCalendarMapper';
+import { expandTimetableClassesForWindow } from '../utils/timetableParser';
 import { calculateCircadianPhases } from '../engine/circadianEngine';
 import { getDeviceTimezone, getLocalTimeParts, utcIsoToLocalParts } from '../utils/timezone';
 import { TaskDetailModal } from '../components/tasks/TaskDetailModal';
@@ -43,6 +45,8 @@ interface TodayScreenProps {
 interface UpNextItem {
   id: string;
   taskId?: string;
+  timetableClassId?: string;
+  occurrenceDate?: string;
   title: string;
   category: CadenceActivity;
   time: string;
@@ -66,6 +70,7 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({
   const [viewingTaskId, setViewingTaskId] = useState<string | null>(null);
   const viewingTask = viewingTaskId ? tasks.find((t) => t.id === viewingTaskId) || null : null;
   const { events } = useCalendarStore();
+  const timetableClasses = useTimetableStore((s) => s.classes);
 
   const [integrationStatus, setIntegrationStatus] = useState<IntegrationStatusSummary | null>(null);
   const timeZone = getDeviceTimezone();
@@ -122,24 +127,36 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({
         });
       });
 
-    events.forEach((ev) => {
+    const todayClasses = expandTimetableClassesForWindow(
+      timetableClasses,
+      todayStr,
+      todayStr,
+      timeZone
+    );
+
+    [...events, ...todayClasses].forEach((ev) => {
       if (ev.isAllDay || ev.id.startsWith('event-task-')) return;
       const localParts = utcIsoToLocalParts(ev.startTime, timeZone);
       if (!localParts || localParts.dateStr !== todayStr) return;
 
+      const isTimetable = ev.id.startsWith('tt-');
       const cat = ev.category || classifyEventCategory(ev.title, ev.description);
       const spec = ACTIVITY_COLORS[cat] || ACTIVITY_COLORS.deep_work;
       items.push({
-        id: `ev-${ev.id}`,
+        id: isTimetable ? ev.id : `ev-${ev.id}`,
+        timetableClassId: isTimetable ? ev.metadata?.timetableClassId : undefined,
+        occurrenceDate: isTimetable ? ev.metadata?.occurrenceDate : undefined,
         title: ev.title,
         category: cat,
         time: localParts.hhmm,
-        subtitle: `${spec.label} · calendar`,
+        subtitle: isTimetable
+          ? `Class · locked${ev.location ? ` · ${ev.location}` : ''}`
+          : `${spec.label} · calendar`,
       });
     });
 
-    return items.sort((a, b) => a.time.localeCompare(b.time)).slice(0, 4);
-  }, [tasks, events, timeZone]);
+    return items.sort((a, b) => a.time.localeCompare(b.time)).slice(0, 6);
+  }, [tasks, events, timetableClasses, timeZone]);
 
   // Honest deep work remaining duration
   const deepWorkLeftText = useMemo(() => {
@@ -424,13 +441,33 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({
                   const spec = ACTIVITY_COLORS[item.category] || ACTIVITY_COLORS.deep_work;
                   const dotColor = isDark ? spec.dark : spec.light;
                   const linkedTaskId = item.id.startsWith('task-') ? item.id.slice(5) : null;
+                  const canTap = Boolean(linkedTaskId || item.timetableClassId);
 
                   return (
                     <TouchableOpacity
                       key={item.id}
-                      disabled={!linkedTaskId}
+                      disabled={!canTap}
                       onPress={() => {
-                        if (linkedTaskId) setViewingTaskId(linkedTaskId);
+                        if (linkedTaskId) {
+                          setViewingTaskId(linkedTaskId);
+                        } else if (item.timetableClassId && item.occurrenceDate) {
+                          Alert.alert(
+                            item.title,
+                            `Locked weekly class (${item.time}). Skip only today's occurrence (${item.occurrenceDate})?`,
+                            [
+                              { text: 'Keep Class', style: 'cancel' },
+                              {
+                                text: 'Skip Today',
+                                style: 'destructive',
+                                onPress: () => {
+                                  void useTimetableStore
+                                    .getState()
+                                    .skipOccurrenceDate(item.timetableClassId!, item.occurrenceDate!);
+                                },
+                              },
+                            ]
+                          );
+                        }
                       }}
                       onLongPress={() => {
                         if (linkedTaskId) {
@@ -438,7 +475,7 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({
                           if (target) onEditTask?.(target);
                         }
                       }}
-                      activeOpacity={linkedTaskId ? 0.8 : 1}
+                      activeOpacity={canTap ? 0.8 : 1}
                       style={[
                         styles.eventCard,
                         { backgroundColor: theme.primarySurface, borderColor: theme.border },

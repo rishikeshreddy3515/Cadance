@@ -19,6 +19,8 @@ import { DotMatrixBackground } from '../components/common/DotMatrixBackground';
 import { useTaskStore } from '../store/useTaskStore';
 import { useEnergyStore } from '../store/useEnergyStore';
 import { useCalendarStore } from '../store/useCalendarStore';
+import { useTimetableStore } from '../store/useTimetableStore';
+import { expandTimetableClassesForWindow } from '../utils/timetableParser';
 import { aiScheduler, BestSlotResult } from '../services/aiScheduler';
 import { calculateCircadianPhases } from '../engine/circadianEngine';
 import {
@@ -59,6 +61,7 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
   const dailyBiometrics = useEnergyStore((s) => s.dailyBiometrics);
   const selectedEnergyBoostOptionsAtom = useEnergyStore((s) => s.selectedEnergyBoostOptionsAtom);
   const calendarEvents = useCalendarStore((s) => s.events);
+  const timetableClasses = useTimetableStore((s) => s.classes);
 
   const timeZone = getDeviceTimezone();
   const todayStr = getLocalDateString(new Date(), timeZone);
@@ -92,8 +95,16 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
   const [isAiFetching, setIsAiFetching] = useState(false);
   const phases = useMemo(() => calculateCircadianPhases(activeRoutineAtom), [activeRoutineAtom]);
 
-  // Combine tasks and calendar events as occupied context
+  // Combine tasks, calendar events, and locked timetable classes as occupied context
   const occupiedSlots = useMemo(() => {
+    const startWindow = todayStr <= scheduledDate ? todayStr : scheduledDate;
+    const endWindow = todayStr >= scheduledDate ? todayStr : scheduledDate;
+    const timetableEvents = expandTimetableClassesForWindow(
+      timetableClasses,
+      startWindow,
+      endWindow,
+      timeZone
+    );
     return [
       ...tasks
         .filter((t) => !t.isCompleted && t.scheduledStartTime)
@@ -106,7 +117,7 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
           isCompleted: t.isCompleted,
           category: t.taskCategory,
         })),
-      ...calendarEvents
+      ...[...calendarEvents, ...timetableEvents]
         .filter((ev) => !ev.isAllDay)
         .map((ev) => ({
           id: ev.id,
@@ -115,7 +126,7 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
           endTime: ev.endTime,
         })),
     ];
-  }, [tasks, calendarEvents]);
+  }, [tasks, calendarEvents, timetableClasses, todayStr, scheduledDate, timeZone]);
 
   // Instant 0-latency deterministic circadian slot
   const deterministicSlot = useMemo<BestSlotResult>(() => {

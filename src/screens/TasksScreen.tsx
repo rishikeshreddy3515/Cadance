@@ -20,6 +20,7 @@ import { useTaskStore } from '../store/useTaskStore';
 import { Task } from '../types/task';
 import { CadenceTabBar, NavTab } from '../navigation/CadenceTabBar';
 import { getDeviceTimezone, utcIsoToLocalParts } from '../utils/timezone';
+import { TimetableImportModal } from '../components/timetable/TimetableImportModal';
 
 interface TasksScreenProps {
   onAddTask?: () => void;
@@ -63,6 +64,7 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
   };
 
   const [selectedFilter, setSelectedFilter] = useState<string>('all');
+  const [showTimetableModal, setShowTimetableModal] = useState(false);
   const [viewingTask, setViewingTask] = useState<Task | null>(null);
   const [selectedCoverIndex, setSelectedCoverIndex] = useState(0);
   const timeZone = getDeviceTimezone();
@@ -174,6 +176,19 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
               activeOpacity={0.8}
             >
               <Text style={{ fontSize: 16 }}>{isDark ? '🌙' : '☀️'}</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel="Import timetable"
+              style={[
+                styles.iconBtn,
+                { backgroundColor: theme.primarySurface, borderColor: theme.border },
+              ]}
+              onPress={() => setShowTimetableModal(true)}
+              activeOpacity={0.8}
+            >
+              <Text style={{ fontSize: 16 }}>📅</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -459,6 +474,11 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
           onDuplicate={(task) => {
             void duplicateTask(task.id);
           }}
+        />
+
+        <TimetableImportModal
+          visible={showTimetableModal}
+          onClose={() => setShowTimetableModal(false)}
         />
       </SafeAreaView>
     </View>
