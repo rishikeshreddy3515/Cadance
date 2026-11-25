@@ -44,6 +44,9 @@ export interface Task {
   scheduled_end?: string;
   parentTaskId?: string;
   parent_task_id?: string;
+  dueAt?: string;
+  actualMinutes?: number;
+  source?: 'manual' | 'ai' | 'google_tasks';
   isInPeakWindow?: boolean;
   is_in_peak_window?: boolean;
   createdAt: string;

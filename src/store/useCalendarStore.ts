@@ -2,53 +2,52 @@ import { create } from 'zustand';
 import { STORAGE_KEYS, persistAtomEffect } from '../utils/storage';
 import { Calendar, CalendarEvent } from '../types/calendar';
 import { calendarService, DEFAULT_CALENDARS } from '../api/calendarService';
+import {
+  getDeviceTimezone,
+  getLocalDateString,
+  utcIsoToLocalParts,
+} from '../utils/timezone';
+import type { GoogleCalendarSyncStatus } from '../services/googleCalendar';
 
-/**
- * Helper to obtain YYYY-MM-DD format
- */
 export const getTodayDateString = (): string => {
-  const d = new Date();
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
+  return getLocalDateString(new Date(), getDeviceTimezone());
 };
 
+const DEFAULT_VISIBLE_CALENDARS = ['cal-work', 'cal-google-primary', 'cal-energy', 'cal-personal'];
+
 export interface CalendarState {
-  // Atoms from ARCHITECTURE.md Section 5.1
   visibleCalendarIdsAtom: string[];
   selectedDateAtom: string; // YYYY-MM-DD
-  todayAtom: string;        // YYYY-MM-DD (in-memory derived)
+  todayAtom: string;        // YYYY-MM-DD
 
-  // Calendar Metadata & Events
   calendars: Calendar[];
   events: CalendarEvent[];
   allDayEvents: CalendarEvent[];
   lastSyncTimestamp: number | null;
+  lastSyncStatus: GoogleCalendarSyncStatus | null;
+  lastSyncError: string | null;
   isLoading: boolean;
   isHydrated: boolean;
 
-  // Zoom & View Configuration
-  zoomScale: number; // 0.8x to 2.0x
+  zoomScale: number;
 
-  // Actions
   hydrate: () => Promise<void>;
   setSelectedDate: (date: string) => void;
   setZoomScale: (scale: number) => void;
   toggleCalendarVisibility: (calendarId: string) => Promise<void>;
   fetchCalendarData: (date?: string) => Promise<void>;
   addEvent: (event: CalendarEvent) => void;
+  removeEvent: (eventId: string) => Promise<void>;
   rescheduleEvent: (eventId: string, newStartTime: string, newEndTime: string) => Promise<void>;
   syncGoogleCalendar: () => Promise<void>;
 
-  // Selectors (Available on state and as independent functions)
   getDayViewEvents: () => CalendarEvent[];
   getAllDayEventsForDay: () => CalendarEvent[];
 }
 
 const visibleCalendarsPersistence = persistAtomEffect<string[]>(
   STORAGE_KEYS.visibleCalendarIdsAtom,
-  { defaultValue: ['cal-work', 'cal-energy', 'cal-personal'] }
+  { defaultValue: DEFAULT_VISIBLE_CALENDARS }
 );
 
 const selectedDatePersistence = persistAtomEffect<string>(
@@ -57,60 +56,57 @@ const selectedDatePersistence = persistAtomEffect<string>(
 );
 
 /**
- * recurrenceSelector: Derived computation expanding recurring and all-day events
- * for the target date range (ARCHITECTURE.md Section 5).
+ * Timezone-aware recurrence expansion for the target local date `targetDate`.
  */
 export const recurrenceSelector = (
   events: CalendarEvent[],
-  targetDate: string
+  targetDate: string,
+  timeZone: string = getDeviceTimezone()
 ): CalendarEvent[] => {
   const result: CalendarEvent[] = [];
-  const targetDayDate = new Date(`${targetDate}T00:00:00`);
-  const targetDayOfWeek = targetDayDate.getDay(); // 0 = Sun..6 = Sat
+  const [ty, tm, td] = targetDate.split('-').map(Number);
+  const targetDayOfWeek = new Date(Date.UTC(ty || 2026, (tm || 1) - 1, td || 1)).getUTCDay();
 
   for (const event of events) {
-    const eventStartDate = event.startTime.split('T')[0];
-    const eventStartTimeOnly = event.startTime.split('T')[1] || '09:00:00';
-    const eventEndTimeOnly = event.endTime.split('T')[1] || '10:00:00';
+    const startParts = utcIsoToLocalParts(event.startTime, timeZone);
+    const endParts = utcIsoToLocalParts(event.endTime, timeZone);
 
-    // 1. Direct match on event date
+    const eventStartDate = startParts?.dateStr || event.startTime.split('T')[0];
+    const eventStartTimeOnly = startParts ? `${startParts.hhmm}:00` : '09:00:00';
+    const eventEndTimeOnly = endParts ? `${endParts.hhmm}:00` : '10:00:00';
+
     if (eventStartDate === targetDate) {
-      result.push(event);
+      result.push({
+        ...event,
+        startTime: `${eventStartDate}T${eventStartTimeOnly}`,
+        endTime: `${endParts?.dateStr || eventStartDate}T${eventEndTimeOnly}`,
+      });
       continue;
     }
 
-    // 2. Recurrence expansion
     if (event.recurrenceRule) {
       const { frequency, endDate, daysOfWeek } = event.recurrenceRule;
 
-      // If recurrence has ended before target date, skip
-      if (endDate && targetDate > endDate) {
-        continue;
-      }
-
-      // If target date is before initial event date, skip
-      if (targetDate < eventStartDate) {
-        continue;
-      }
+      if (endDate && targetDate > endDate) continue;
+      if (targetDate < eventStartDate) continue;
 
       let matches = false;
-
       if (frequency === 'DAILY') {
         matches = true;
       } else if (frequency === 'WEEKDAYS') {
-        // Monday (1) to Friday (5)
         matches = targetDayOfWeek >= 1 && targetDayOfWeek <= 5;
       } else if (frequency === 'WEEKLY') {
         if (daysOfWeek && daysOfWeek.length > 0) {
           matches = daysOfWeek.includes(targetDayOfWeek);
         } else {
-          const originDayOfWeek = new Date(`${eventStartDate}T00:00:00`).getDay();
-          matches = originDayOfWeek === targetDayOfWeek;
+          const [oy, om, od] = eventStartDate.split('-').map(Number);
+          const originDow = new Date(Date.UTC(oy || 2026, (om || 1) - 1, od || 1)).getUTCDay();
+          matches = originDow === targetDayOfWeek;
         }
       } else if (frequency === 'MONTHLY') {
-        const originDayOfMonth = parseInt(eventStartDate.split('-')[2], 10);
-        const targetDayOfMonth = parseInt(targetDate.split('-')[2], 10);
-        matches = originDayOfMonth === targetDayOfMonth;
+        const originDom = parseInt(eventStartDate.split('-')[2], 10);
+        const targetDom = parseInt(targetDate.split('-')[2], 10);
+        matches = originDom === targetDom;
       }
 
       if (matches) {
@@ -128,29 +124,23 @@ export const recurrenceSelector = (
   return result;
 };
 
-/**
- * dayViewSelector: Derived selector filtering events by selectedDateAtom and visibleCalendarIdsAtom
- * (ARCHITECTURE.md Section 5).
- */
 export const dayViewSelector = (
   events: CalendarEvent[],
   selectedDate: string,
-  visibleCalendarIds: string[]
+  visibleCalendarIds: string[],
+  timeZone: string = getDeviceTimezone()
 ): CalendarEvent[] => {
-  // First expand recurrence for the selected date
-  const expanded = recurrenceSelector(events, selectedDate);
+  const expanded = recurrenceSelector(events, selectedDate, timeZone);
 
-  // Filter by visible calendars and non-all-day
   const filtered = expanded.filter(
     (ev) => !ev.isAllDay && Boolean(ev.calendarId && visibleCalendarIds.includes(ev.calendarId))
   );
 
-  // Sort chronologically
   return filtered.sort((a, b) => a.startTime.localeCompare(b.startTime));
 };
 
 export const useCalendarStore = create<CalendarState>((set, get) => ({
-  visibleCalendarIdsAtom: ['cal-work', 'cal-energy', 'cal-personal'],
+  visibleCalendarIdsAtom: DEFAULT_VISIBLE_CALENDARS,
   selectedDateAtom: getTodayDateString(),
   todayAtom: getTodayDateString(),
 
@@ -158,6 +148,8 @@ export const useCalendarStore = create<CalendarState>((set, get) => ({
   events: [],
   allDayEvents: [],
   lastSyncTimestamp: null,
+  lastSyncStatus: null,
+  lastSyncError: null,
   isLoading: false,
   isHydrated: false,
   zoomScale: 1.0,
@@ -169,24 +161,32 @@ export const useCalendarStore = create<CalendarState>((set, get) => ({
         selectedDatePersistence.load(),
       ]);
 
-      const initialCalendarIds =
+      // Ensure cal-google-primary is automatically added for upgraded installs
+      let initialCalendarIds =
         savedCalendarIds && savedCalendarIds.length > 0
           ? savedCalendarIds
-          : ['cal-work', 'cal-energy', 'cal-personal'];
+          : DEFAULT_VISIBLE_CALENDARS;
 
-      const initialSelectedDate = savedSelectedDate || getTodayDateString();
+      if (!initialCalendarIds.includes('cal-google-primary') && initialCalendarIds.length <= 3) {
+        initialCalendarIds = [...initialCalendarIds, 'cal-google-primary'];
+      }
+
+      // Reset stale selectedDate to today if it came from a previous day
+      const today = getTodayDateString();
+      const initialSelectedDate = savedSelectedDate || today;
 
       set({
         visibleCalendarIdsAtom: initialCalendarIds,
         selectedDateAtom: initialSelectedDate,
-        todayAtom: getTodayDateString(),
+        todayAtom: today,
         isHydrated: true,
       });
 
-      // Fetch initial events for the active date
       await get().fetchCalendarData(initialSelectedDate);
     } catch (err) {
-      console.warn('[useCalendarStore] Hydration warning:', err);
+      if (typeof __DEV__ !== 'undefined' && __DEV__) {
+        console.warn('[useCalendarStore] Hydration warning:', err);
+      }
       set({ isHydrated: true });
     }
   },
@@ -207,7 +207,6 @@ export const useCalendarStore = create<CalendarState>((set, get) => ({
     let updated: string[];
 
     if (current.includes(calendarId)) {
-      // Don't allow deselecting all calendars
       if (current.length === 1) return;
       updated = current.filter((id) => id !== calendarId);
     } else {
@@ -241,8 +240,7 @@ export const useCalendarStore = create<CalendarState>((set, get) => ({
         allDayEvents: allDay,
         isLoading: false,
       });
-    } catch (err) {
-      console.warn('Failed to load calendar data:', err);
+    } catch {
       set({ isLoading: false });
     }
   },
@@ -253,14 +251,28 @@ export const useCalendarStore = create<CalendarState>((set, get) => ({
     set({ events: updated });
   },
 
-  rescheduleEvent: async (
-    eventId: string,
-    newStartTime: string,
-    newEndTime: string
-  ) => {
-    // Optimistically update local events
-    const currentEvents = get().events;
-    const updatedEvents = currentEvents.map((ev) => {
+  removeEvent: async (eventId: string) => {
+    const prevEvents = get().events;
+    const prevAllDay = get().allDayEvents;
+    set((state) => ({
+      events: state.events.filter((e) => e.id !== eventId),
+      allDayEvents: state.allDayEvents.filter((e) => e.id !== eventId),
+      lastSyncError: null,
+    }));
+
+    const ok = await calendarService.deleteEvent(eventId);
+    if (!ok) {
+      set({
+        events: prevEvents,
+        allDayEvents: prevAllDay,
+        lastSyncError: 'Failed to delete calendar event. Restored previous item.',
+      });
+    }
+  },
+
+  rescheduleEvent: async (eventId: string, newStartTime: string, newEndTime: string) => {
+    const prevEvents = get().events;
+    const updatedEvents = prevEvents.map((ev) => {
       if (ev.id === eventId || ev.recurrenceId === eventId) {
         return {
           ...ev,
@@ -271,20 +283,33 @@ export const useCalendarStore = create<CalendarState>((set, get) => ({
       return ev;
     });
 
-    set({ events: updatedEvents });
-
-    // Persist change to Supabase backend
-    await calendarService.updateEventTiming(eventId, newStartTime, newEndTime);
+    set({ events: updatedEvents, lastSyncError: null });
+    const ok = await calendarService.updateEventTiming(eventId, newStartTime, newEndTime);
+    if (!ok) {
+      set({
+        events: prevEvents,
+        lastSyncError: 'Could not save event reschedule. Changes reverted.',
+      });
+    }
   },
 
   syncGoogleCalendar: async () => {
-    set({ isLoading: true });
+    set({ isLoading: true, lastSyncError: null });
     try {
-      const { timestamp } = await calendarService.syncGoogleCalendar();
-      set({ lastSyncTimestamp: timestamp, isLoading: false });
+      const res = await calendarService.syncGoogleCalendar();
+      set({
+        lastSyncTimestamp: res.success ? res.timestamp : get().lastSyncTimestamp,
+        lastSyncStatus: res.status,
+        lastSyncError: res.error || null,
+        isLoading: false,
+      });
       await get().fetchCalendarData();
-    } catch (err) {
-      set({ isLoading: false });
+    } catch (err: any) {
+      set({
+        isLoading: false,
+        lastSyncStatus: 'error',
+        lastSyncError: err?.message || 'Google Calendar sync failed',
+      });
     }
   },
 
@@ -295,11 +320,14 @@ export const useCalendarStore = create<CalendarState>((set, get) => ({
 
   getAllDayEventsForDay: () => {
     const { allDayEvents, selectedDateAtom, visibleCalendarIdsAtom } = get();
-    return allDayEvents.filter(
-      (ev) =>
-        ev.startTime.startsWith(selectedDateAtom) &&
+    const tz = getDeviceTimezone();
+    return allDayEvents.filter((ev) => {
+      const startParts = utcIsoToLocalParts(ev.startTime, tz);
+      const startsOnDay = startParts?.dateStr === selectedDateAtom || ev.startTime.startsWith(selectedDateAtom);
+      return (
+        startsOnDay &&
         Boolean(ev.calendarId && visibleCalendarIdsAtom.includes(ev.calendarId))
-    );
+      );
+    });
   },
 }));
-

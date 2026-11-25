@@ -1,4 +1,7 @@
-import { supabase, isSupabaseConfigured } from './supabaseClient';
+import {
+  supabase,
+  getAuthenticatedSupabaseUser,
+} from './supabaseClient';
 import {
   RoutineModel,
   DailyBiometrics,
@@ -7,14 +10,28 @@ import {
   IdealMealsPlan,
   EnergyPoint,
   PhaseEmaData,
+  BiometricDataSource,
 } from '../types/energy';
+import {
+  calculateCircadianPhases,
+  compute24HourEnergyCurve,
+  energy,
+} from '../engine/circadianEngine';
 import {
   timeToDecimalHour,
   decimalHourToTime,
-  calculateCircadianPhases,
-} from '../utils/circadianMath';
+  getDeviceTimezone,
+  getLocalDateString,
+} from '../utils/timezone';
+import { normalizeBiometricSource } from '../utils/taskDbMapper';
 
-export { timeToDecimalHour, decimalHourToTime, calculateCircadianPhases };
+export {
+  timeToDecimalHour,
+  decimalHourToTime,
+  calculateCircadianPhases,
+  compute24HourEnergyCurve,
+  energy,
+};
 
 export const DEFAULT_ROUTINE: RoutineModel = {
   id: 'routine-default',
@@ -34,13 +51,18 @@ export const DEFAULT_ROUTINE: RoutineModel = {
   isDefault: true,
 };
 
+/**
+ * Honest unmeasured biometric baseline (never presents synthetic numbers as real wearable measurements).
+ */
 export const DEFAULT_BIOMETRICS: DailyBiometrics = {
-  date: new Date().toISOString().split('T')[0],
-  sleepHours: 7.2,
-  sleepHoursText: '7h 12',
-  hrvMs: 64,
-  restingHrBpm: 64,
-  readinessScore: 82,
+  date: getLocalDateString(new Date(), getDeviceTimezone()),
+  sleepHours: null,
+  sleepHoursText: '--',
+  hrvMs: null,
+  restingHrBpm: null,
+  readinessScore: null,
+  source: 'unavailable',
+  statusReason: 'No wearable biometrics synced yet',
 };
 
 export const DEFAULT_BOOST_OPTIONS: BoostOption[] = [
@@ -90,177 +112,39 @@ export const DEFAULT_BOOST_OPTIONS: BoostOption[] = [
   },
 ];
 
-/**
- * Generate 24-hour mathematical diurnal curve combining baseline and active boosts
- */
-export const compute24HourEnergyCurve = (
-  routine: RoutineModel,
-  boosts: BoostOption[]
-): EnergyPoint[] => {
-  const wakeH = timeToDecimalHour(routine.wakeTime || routine.wake_time || '06:30');
-  const sleepH = timeToDecimalHour(routine.sleepTime || routine.sleep_time || routine.windDownTime || routine.wind_down_time || '22:30');
-  const points: EnergyPoint[] = [];
-
-  for (let i = 0; i <= 24; i += 0.5) {
-    const hour = i % 24;
-    const timeStr = decimalHourToTime(hour);
-
-    // Compute baseline diurnal score (0 to 100)
-    let baseline = 20; // default nocturnal floor
-    let phase = 'Rest & Sleep';
-    let color = '#475569';
-
-    // Sleep state
-    const isSleeping =
-      sleepH > wakeH ? hour >= sleepH || hour < wakeH : hour >= sleepH && hour < wakeH;
-
-    if (!isSleeping) {
-      // Calculate hours awake
-      const hoursAwake = (hour - wakeH + 24) % 24;
-
-      if (hoursAwake < 1.5) {
-        // Cortisol rise
-        const progress = hoursAwake / 1.5;
-        baseline = 25 + progress * 45; // 25 -> 70
-        phase = 'Cortisol Rise';
-        color = '#10B981';
-      } else if (hoursAwake >= 1.5 && hoursAwake < 5.5) {
-        // Peak cognitive
-        const center = 3.5;
-        const dist = Math.abs(hoursAwake - center);
-        baseline = 92 - dist * 4; // 84 -> 92
-        phase = 'Peak Focus';
-        color = '#38BDF8';
-      } else if (hoursAwake >= 5.5 && hoursAwake < 8.5) {
-        // Postprandial dip
-        const dipCenter = 7.0;
-        const dipDepth = Math.max(0, 1 - Math.abs(hoursAwake - dipCenter) / 1.5);
-        baseline = 75 - dipDepth * 28; // dips down to ~47
-        phase = 'Energy Dip';
-        color = '#F59E0B';
-      } else if (hoursAwake >= 8.5 && hoursAwake < 12.5) {
-        // Afternoon rebound
-        const reboundCenter = 10.5;
-        const dist = Math.abs(hoursAwake - reboundCenter);
-        baseline = 84 - dist * 5; // 74 -> 84
-        phase = 'Afternoon Rebound';
-        color = '#06B6D4';
-      } else {
-        // Wind-down to melatonin
-        const remainingHours = (sleepH - hour + 24) % 24;
-        baseline = Math.max(22, 35 + remainingHours * 12);
-        phase = 'Melatonin Wind Down';
-        color = '#818CF8';
-      }
-    }
-
-    // Apply Active Boost Option Delays & Gaussians
-    let boostDelta = 0;
-    for (const b of boosts) {
-      if (!b.isActive) continue;
-      const boostH = timeToDecimalHour(b.scheduledTime);
-      const hoursSinceBoost = (hour - boostH + 24) % 24;
-
-      if (hoursSinceBoost >= 0 && hoursSinceBoost <= b.impactWindowHours) {
-        // Smooth parabolic / half-sine boost dissipation
-        const factor = Math.sin((Math.PI * hoursSinceBoost) / b.impactWindowHours);
-        boostDelta += b.energyDelta * factor;
-      }
-    }
-
-    const boostedScore = Math.min(100, Math.round(baseline + boostDelta));
-
-    points.push({
-      hour,
-      time: timeStr,
-      baselineScore: Math.round(baseline),
-      boostedScore,
-      phase,
-      color,
-    });
-  }
-
-  return points;
-};
-
-/**
- * Circadian & Energy API Service (mirroring ARCHITECTURE.md 3.3.B & 3.3.D)
- */
 export const energyService = {
-  /**
-   * GET /api/v1/circadian/
-   * Fetch/compute circadian phases (melatonin onset, cortisol awakening, peak focus)
-   */
   async getCircadianModel(routine: RoutineModel = DEFAULT_ROUTINE): Promise<CircadianPhases> {
-    if (!isSupabaseConfigured()) {
-      return calculateCircadianPhases(routine);
-    }
-
-    try {
-      const { data, error } = await supabase
-        .from('routines')
-        .select('*')
-        .eq('is_default', true)
-        .limit(1)
-        .single();
-
-      if (data && !error) {
-        const fetchedRoutine: RoutineModel = {
-          id: data.id,
-          name: data.name,
-          wakeTime: data.wake_time,
-          sleepTime: data.sleep_time,
-          targetSleepHours: data.target_sleep_hours || 8,
-          morningRoutineMinutes: data.morning_routine_minutes || 45,
-          eveningWindDownMinutes: data.evening_wind_down_minutes || 60,
-          chronotype: data.chronotype || 'MODERATE',
-          caffeineCutoffHoursBeforeSleep: data.caffeine_cutoff_hours || 9,
-          naturalWakeTime: data.natural_wake_time || data.wake_time,
-        };
-        return calculateCircadianPhases(fetchedRoutine);
-      }
-    } catch (err) {
-      console.warn('[/api/v1/circadian/] Routine fetch error, using local computation:', err);
-    }
-
-    return calculateCircadianPhases(routine);
+    const fetched = await this.fetchRoutine();
+    return calculateCircadianPhases(fetched || routine);
   },
 
-  /**
-   * GET /api/v1/energy/trend/{dataTrendId}/
-   * Longitudinal energy curve calculations for target date
-   */
   async getEnergyTrend(
     dateStr: string,
     routine: RoutineModel = DEFAULT_ROUTINE,
-    boosts: BoostOption[] = DEFAULT_BOOST_OPTIONS
+    boosts: BoostOption[] = DEFAULT_BOOST_OPTIONS,
+    biometrics?: DailyBiometrics | null
   ): Promise<EnergyPoint[]> {
-    if (!isSupabaseConfigured()) {
-      return compute24HourEnergyCurve(routine, boosts);
-    }
+    const realUser = await getAuthenticatedSupabaseUser();
+    if (realUser) {
+      try {
+        const { data, error } = await supabase
+          .from('energy_trends')
+          .select('curve_points')
+          .eq('user_id', realUser.id)
+          .eq('date', dateStr)
+          .maybeSingle();
 
-    try {
-      const { data, error } = await supabase
-        .from('energy_trends')
-        .select('*')
-        .eq('date', dateStr)
-        .limit(1)
-        .single();
-
-      if (data && !error && data.curve_points) {
-        return data.curve_points as EnergyPoint[];
+        if (data && !error && Array.isArray(data.curve_points) && data.curve_points.length > 0) {
+          return data.curve_points as EnergyPoint[];
+        }
+      } catch {
+        // Compute directly from engine
       }
-    } catch (err) {
-      console.warn('[/api/v1/energy/trend/] Energy trend fetch error, synthesizing curve:', err);
     }
 
-    return compute24HourEnergyCurve(routine, boosts);
+    return compute24HourEnergyCurve(routine, boosts, biometrics);
   },
 
-  /**
-   * GET /api/v1/calendar/events/phaseEmasByDate
-   * Exponential moving averages of daily circadian phases
-   */
   async getPhaseEmasByDate(dateStr: string, routine: RoutineModel): Promise<PhaseEmaData> {
     const phases = calculateCircadianPhases(routine);
     return {
@@ -273,35 +157,36 @@ export const energyService = {
   },
 
   /**
-   * GET /api/v1/biometrics/daily
+   * Fetches measured/logged daily biometrics from Supabase ONLY for authenticated users.
+   * Returns explicit unavailable state when no biometric telemetry exists (never fabricates 7.2/64/82).
    */
   async fetchDailyBiometrics(dateStr?: string): Promise<DailyBiometrics> {
-    const today = dateStr || new Date().toISOString().split('T')[0];
-    if (!isSupabaseConfigured()) {
+    const today = dateStr || getLocalDateString(new Date(), getDeviceTimezone());
+    const realUser = await getAuthenticatedSupabaseUser();
+    if (!realUser) {
       return { ...DEFAULT_BIOMETRICS, date: today };
     }
 
     try {
-      const user = (await supabase.auth.getUser()).data?.user;
-      let query = supabase
+      const { data, error } = await supabase
         .from('biometrics_daily_metrics')
         .select('*')
-        .eq('date', today);
-
-      if (user?.id) {
-        query = query.eq('user_id', user.id);
-      }
-
-      const { data, error } = await query
+        .eq('user_id', realUser.id)
+        .eq('date', today)
         .order('created_at', { ascending: false })
         .limit(1)
         .maybeSingle();
 
       if (data && !error) {
-        const sleepHours = Number(data.sleep_hours) || 7.2;
-        const h = Math.floor(sleepHours);
-        const m = Math.round((sleepHours - h) * 60);
-        const sleepFormatted = `${h}h ${String(m).padStart(2, '0')}`;
+        const sleepHours = data.sleep_hours !== null && data.sleep_hours !== undefined ? Number(data.sleep_hours) : null;
+        let sleepFormatted = '--';
+        if (sleepHours !== null && Number.isFinite(sleepHours)) {
+          const h = Math.floor(sleepHours);
+          const m = Math.round((sleepHours - h) * 60);
+          sleepFormatted = `${h}h ${String(m).padStart(2, '0')}`;
+        }
+
+        const source: BiometricDataSource = normalizeBiometricSource(data.source);
 
         return {
           id: data.id,
@@ -311,40 +196,53 @@ export const energyService = {
           sleepHours,
           sleep_hours: sleepHours,
           sleepHoursText: sleepFormatted,
-          hrvMs: Number(data.hrv_ms) || 64,
-          hrv_ms: Number(data.hrv_ms) || 64,
-          restingHrBpm: Number(data.resting_hr_bpm) || 64,
-          resting_hr_bpm: Number(data.resting_hr_bpm) || 64,
-          readinessScore: Number(data.readiness_score) || 82,
-          readiness_score: Number(data.readiness_score) || 82,
+          hrvMs: data.hrv_ms !== null && data.hrv_ms !== undefined ? Number(data.hrv_ms) : null,
+          hrv_ms: data.hrv_ms !== null && data.hrv_ms !== undefined ? Number(data.hrv_ms) : null,
+          restingHrBpm:
+            data.resting_hr_bpm !== null && data.resting_hr_bpm !== undefined
+              ? Number(data.resting_hr_bpm)
+              : null,
+          resting_hr_bpm:
+            data.resting_hr_bpm !== null && data.resting_hr_bpm !== undefined
+              ? Number(data.resting_hr_bpm)
+              : null,
+          readinessScore:
+            data.readiness_score !== null && data.readiness_score !== undefined
+              ? Number(data.readiness_score)
+              : null,
+          readiness_score:
+            data.readiness_score !== null && data.readiness_score !== undefined
+              ? Number(data.readiness_score)
+              : null,
+          source,
+          updatedAt: data.updated_at || undefined,
         };
       }
     } catch (err) {
-      console.warn('Failed to fetch biometrics from Supabase, using baseline:', err);
+      if (typeof __DEV__ !== 'undefined' && __DEV__) {
+        console.warn('[energyService] Biometrics query failed:', err);
+      }
     }
 
-    return { ...DEFAULT_BIOMETRICS, date: today, readinessScore: 82, readiness_score: 82 };
+    return { ...DEFAULT_BIOMETRICS, date: today };
   },
 
   /**
-   * GET /api/v1/routines
-   * Retrieves the user's specific personalized chronotype and routine
+   * Retrieves the authenticated user's circadian routine, or null for guests (stores use local persistence).
    */
-  async fetchRoutine(userId?: string): Promise<RoutineModel> {
-    if (!isSupabaseConfigured()) {
-      return DEFAULT_ROUTINE;
+  async fetchRoutine(userId?: string): Promise<RoutineModel | null> {
+    const realUser = await getAuthenticatedSupabaseUser();
+    const targetUserId = userId && userId !== 'guest-user-12345' ? userId : realUser?.id;
+
+    if (!targetUserId) {
+      return null;
     }
 
     try {
-      const user = (await supabase.auth.getUser()).data?.user;
-      const targetUserId = userId || user?.id;
-
-      let query = supabase.from('routines').select('*');
-      if (targetUserId) {
-        query = query.eq('user_id', targetUserId);
-      }
-
-      const { data, error } = await query
+      const { data, error } = await supabase
+        .from('routines')
+        .select('*')
+        .eq('user_id', targetUserId)
         .order('created_at', { ascending: false })
         .limit(1)
         .maybeSingle();
@@ -397,82 +295,86 @@ export const energyService = {
           eveningWindDownMinutes: Number(data.evening_wind_down_minutes) || 60,
           chronotype: data.chronotype || 'MODERATE',
           caffeineCutoffHoursBeforeSleep: Number(data.caffeine_cutoff_hours_before_sleep) || 9,
+          isDefault: false,
         };
       }
     } catch (err) {
-      console.warn('Failed to fetch routine from Supabase, using baseline:', err);
+      if (typeof __DEV__ !== 'undefined' && __DEV__) {
+        console.warn('[energyService] fetchRoutine failed:', err);
+      }
     }
 
-    return DEFAULT_ROUTINE;
+    return null;
   },
 
   /**
-   * POST /api/v1/routines
-   * Saves or updates the user's personalized chronotype and sleep routine in Supabase
+   * Saves the user's personalized chronotype and sleep routine to Supabase when authenticated.
    */
   async saveRoutine(routine: RoutineModel, userId?: string): Promise<RoutineModel> {
-    if (!isSupabaseConfigured()) {
+    const realUser = await getAuthenticatedSupabaseUser();
+    const targetUserId = userId && userId !== 'guest-user-12345' ? userId : realUser?.id;
+
+    if (!targetUserId) {
       return routine;
     }
 
     try {
-      const user = (await supabase.auth.getUser()).data?.user;
-      const targetUserId = userId || user?.id;
+      const payload = {
+        user_id: targetUserId,
+        name: routine.name || 'Personalized Circadian Routine',
+        wake_time: routine.wakeTime || routine.wake_time || '06:30',
+        sleep_time: routine.sleepTime || routine.sleep_time || '22:30',
+        target_sleep_hours: routine.targetSleepHours || routine.target_sleep_hours || 8,
+        morning_routine_minutes: routine.morningRoutineMinutes || 45,
+        evening_wind_down_minutes: routine.eveningWindDownMinutes || 60,
+        chronotype: routine.chronotype || 'MODERATE',
+        caffeine_cutoff_hours_before_sleep: routine.caffeineCutoffHoursBeforeSleep || 9,
+        caffeine_cutoff: routine.caffeineCutoff || routine.caffeine_cutoff || '14:00',
+        wind_down_time: routine.windDownTime || routine.wind_down_time || '21:30',
+        peak_start: routine.peakStart || routine.peak_start || '08:30:00',
+        peak_end: routine.peakEnd || routine.peak_end || '11:00:00',
+        slump_start: routine.slumpStart || routine.slump_start || '13:00:00',
+        slump_end: routine.slumpEnd || routine.slump_end || '15:30:00',
+        second_wind_start: routine.secondWindStart || routine.second_wind_start || '16:30',
+        second_wind_end: routine.secondWindEnd || routine.second_wind_end || '18:00',
+        selected_boosters: routine.selected_boosters || ['CAFFEINE', 'SUNLIGHT', 'POWER_NAP'],
+      };
 
-      if (targetUserId) {
-        const payload = {
-          user_id: targetUserId,
-          name: routine.name || 'Personalized Circadian Routine',
-          wake_time: routine.wakeTime || routine.wake_time,
-          sleep_time: routine.sleepTime || routine.sleep_time,
-          target_sleep_hours: routine.targetSleepHours || routine.target_sleep_hours || 8,
-          morning_routine_minutes: routine.morningRoutineMinutes || 45,
-          evening_wind_down_minutes: routine.eveningWindDownMinutes || 60,
-          chronotype: routine.chronotype || 'MODERATE',
-          caffeine_cutoff_hours_before_sleep: routine.caffeineCutoffHoursBeforeSleep || 9,
-          caffeine_cutoff: routine.caffeineCutoff || routine.caffeine_cutoff || '14:00',
-          wind_down_time: routine.windDownTime || routine.wind_down_time || '21:30',
-          peak_start: routine.peakStart || routine.peak_start || '08:30:00',
-          peak_end: routine.peakEnd || routine.peak_end || '11:00:00',
-          slump_start: routine.slumpStart || routine.slump_start || '13:00:00',
-          slump_end: routine.slumpEnd || routine.slump_end || '15:30:00',
-          second_wind_start: routine.secondWindStart || routine.second_wind_start || '16:30',
-          second_wind_end: routine.secondWindEnd || routine.second_wind_end || '18:00',
-          selected_boosters: routine.selected_boosters || ['CAFFEINE', 'SUNLIGHT', 'POWER_NAP'],
+      const { data, error } = await supabase
+        .from('routines')
+        .upsert(payload, { onConflict: 'user_id' })
+        .select()
+        .maybeSingle();
+
+      if (error) {
+        throw new Error(error.message || 'Failed to save routine');
+      }
+
+      if (data) {
+        return {
+          ...routine,
+          id: data.id,
+          userId: data.user_id,
+          user_id: data.user_id,
+          isDefault: false,
         };
-
-        const { data, error } = await supabase
-          .from('routines')
-          .upsert(payload, { onConflict: 'user_id' })
-          .select()
-          .maybeSingle();
-
-        if (data && !error) {
-          return {
-            ...routine,
-            id: data.id,
-            userId: data.user_id,
-            user_id: data.user_id,
-          };
-        }
       }
     } catch (err) {
-      console.warn('Failed to save routine to Supabase:', err);
+      if (typeof __DEV__ !== 'undefined' && __DEV__) {
+        console.warn('[energyService] Failed to save routine to Supabase:', err);
+      }
+      throw err;
     }
 
     return routine;
   },
 
-  /**
-   * POST /api/v1/meals/ideal_meals/generate
-   * Calculate optimal breakfast, lunch, and dinner windows to avoid postprandial energy slumps
-   */
   async generateIdealMeals(
     routine: RoutineModel = DEFAULT_ROUTINE,
     dateStr: string
   ): Promise<IdealMealsPlan> {
-    const wakeH = timeToDecimalHour(routine.wakeTime);
-    const sleepH = timeToDecimalHour(routine.sleepTime);
+    const wakeH = timeToDecimalHour(routine.wakeTime || routine.wake_time || '06:30');
+    const sleepH = timeToDecimalHour(routine.sleepTime || routine.sleep_time || '22:30');
 
     const bStart = wakeH + 1.0;
     const bEnd = wakeH + 2.0;
@@ -512,4 +414,3 @@ export const energyService = {
     };
   },
 };
-

@@ -36,20 +36,25 @@ export interface RoutineModel {
   isDefault?: boolean;
 }
 
+export type BiometricDataSource = 'measured' | 'estimated' | 'unavailable';
+
 export interface DailyBiometrics {
   id?: string;
   userId?: string;
   user_id?: string;
   date: string;
-  sleepHours: number;
-  sleep_hours?: number;
-  sleepHoursText?: string; // e.g. "7h 12"
-  hrvMs: number;
-  hrv_ms?: number;
-  restingHrBpm: number;
-  resting_hr_bpm?: number;
-  readinessScore: number;
-  readiness_score?: number;
+  sleepHours: number | null;
+  sleep_hours?: number | null;
+  sleepHoursText?: string; // e.g. "7h 12" or "--"
+  hrvMs: number | null;
+  hrv_ms?: number | null;
+  restingHrBpm: number | null;
+  resting_hr_bpm?: number | null;
+  readinessScore: number | null;
+  readiness_score?: number | null;
+  source?: BiometricDataSource;
+  statusReason?: string;
+  updatedAt?: string;
 }
 
 export type BoostOptionType =

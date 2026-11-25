@@ -9,6 +9,7 @@ export interface Profile {
   email: string;
   full_name?: string;
   avatar_url?: string;
+  timezone: string;
   theme_mode: 'moonlight' | 'daylight';
   has_completed_onboarding: boolean;
   created_at?: string;

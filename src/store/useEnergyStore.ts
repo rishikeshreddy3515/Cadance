@@ -17,21 +17,22 @@ import {
   compute24HourEnergyCurve,
   energyService,
 } from '../api/energyService';
+import { energy } from '../engine/circadianEngine';
+import { getAuthenticatedSupabaseUser } from '../api/supabaseClient';
+import { getDeviceTimezone, getLocalDateString, getLocalTimeParts } from '../utils/timezone';
 
 export interface EnergyState {
-  // Atoms from ARCHITECTURE.md Section 5.1
   activeRoutineAtom: RoutineModel;
   boostingEnergyAtom: boolean;
   selectedEnergyBoostOptionsAtom: BoostOption[];
   energyboostOptionsTimelineAtom: TimelineSlotMap;
 
-  // Live Biometrics & Cached remote data
   dailyBiometrics: DailyBiometrics;
   idealMealsPlan: IdealMealsPlan | null;
   isLoading: boolean;
   isHydrated: boolean;
+  lastError: string | null;
 
-  // Actions
   hydrate: () => Promise<void>;
   fetchDailyBiometrics: (dateStr?: string) => Promise<DailyBiometrics>;
   fetchRoutine: (userId?: string) => Promise<RoutineModel>;
@@ -40,7 +41,6 @@ export interface EnergyState {
   setBoostingEnergy: (boosting: boolean) => void;
   fetchCircadianData: (dateStr?: string) => Promise<void>;
 
-  // Selectors (Available on state and as independent functions)
   circadianPhaseSelector: () => CircadianPhases;
   energyTimelineSelector: () => EnergyPoint[];
   currentEnergyScoreSelector: () => { score: number; phaseName: string; color: string };
@@ -56,9 +56,6 @@ const selectedBoostsPersistence = persistAtomEffect<BoostOption[]>(
   { defaultValue: DEFAULT_BOOST_OPTIONS }
 );
 
-/**
- * Compute TimelineSlotMap from selected active boosts
- */
 const deriveTimelineSlotMap = (boosts: BoostOption[]): TimelineSlotMap => {
   const map: TimelineSlotMap = {};
   for (const boost of boosts) {
@@ -77,7 +74,6 @@ const deriveTimelineSlotMap = (boosts: BoostOption[]): TimelineSlotMap => {
 };
 
 export const useEnergyStore = create<EnergyState>((set, get) => ({
-  // Section 5.1 Atoms
   activeRoutineAtom: DEFAULT_ROUTINE,
   boostingEnergyAtom: false,
   selectedEnergyBoostOptionsAtom: DEFAULT_BOOST_OPTIONS,
@@ -87,6 +83,7 @@ export const useEnergyStore = create<EnergyState>((set, get) => ({
   idealMealsPlan: null,
   isLoading: false,
   isHydrated: false,
+  lastError: null,
 
   hydrate: async () => {
     try {
@@ -106,14 +103,20 @@ export const useEnergyStore = create<EnergyState>((set, get) => ({
         isHydrated: true,
       });
 
-      // Concurrently query live routine & biometrics from Supabase
-      await Promise.all([
-        get().fetchRoutine(),
-        get().fetchDailyBiometrics(),
-        get().fetchCircadianData(),
-      ]);
+      const realUser = await getAuthenticatedSupabaseUser();
+      if (realUser) {
+        await Promise.all([
+          get().fetchRoutine(realUser.id),
+          get().fetchDailyBiometrics(),
+          get().fetchCircadianData(),
+        ]);
+      } else {
+        await get().fetchCircadianData();
+      }
     } catch (err) {
-      console.warn('[useEnergyStore] Hydration error:', err);
+      if (typeof __DEV__ !== 'undefined' && __DEV__) {
+        console.warn('[useEnergyStore] Hydration error:', err);
+      }
       set({ isHydrated: true });
     }
   },
@@ -123,8 +126,7 @@ export const useEnergyStore = create<EnergyState>((set, get) => ({
       const bio = await energyService.fetchDailyBiometrics(dateStr);
       set({ dailyBiometrics: bio });
       return bio;
-    } catch (e) {
-      console.warn('fetchDailyBiometrics error:', e);
+    } catch {
       return get().dailyBiometrics;
     }
   },
@@ -132,22 +134,35 @@ export const useEnergyStore = create<EnergyState>((set, get) => ({
   fetchRoutine: async (userId?: string): Promise<RoutineModel> => {
     try {
       const remoteRoutine = await energyService.fetchRoutine(userId);
-      set({ activeRoutineAtom: remoteRoutine });
-      await activeRoutinePersistence.save(remoteRoutine);
-      return remoteRoutine;
-    } catch (e) {
-      console.warn('fetchRoutine error:', e);
+      if (remoteRoutine) {
+        set({ activeRoutineAtom: remoteRoutine });
+        await activeRoutinePersistence.save(remoteRoutine);
+        return remoteRoutine;
+      }
+      return get().activeRoutineAtom;
+    } catch {
       return get().activeRoutineAtom;
     }
   },
 
   setActiveRoutine: async (routine: RoutineModel) => {
-    set({ activeRoutineAtom: routine });
-    await activeRoutinePersistence.save(routine);
+    const prevRoutine = get().activeRoutineAtom;
+    const updatedRoutine: RoutineModel = { ...routine, isDefault: false };
+    set({ activeRoutineAtom: updatedRoutine, lastError: null });
+    await activeRoutinePersistence.save(updatedRoutine);
     try {
-      await energyService.saveRoutine(routine);
-    } catch (e) {
-      console.log('[useEnergyStore] Error saving routine to Supabase:', e);
+      const saved = await energyService.saveRoutine(updatedRoutine);
+      if (saved && saved.id !== updatedRoutine.id) {
+        set({ activeRoutineAtom: saved });
+        await activeRoutinePersistence.save(saved);
+      }
+    } catch (e: any) {
+      set({
+        activeRoutineAtom: prevRoutine,
+        lastError: e?.message || 'Failed to save circadian routine to cloud',
+      });
+      await activeRoutinePersistence.save(prevRoutine);
+      throw e;
     }
     await get().fetchCircadianData();
   },
@@ -172,7 +187,7 @@ export const useEnergyStore = create<EnergyState>((set, get) => ({
   },
 
   fetchCircadianData: async (dateStr?: string) => {
-    const todayStr = dateStr || new Date().toISOString().split('T')[0];
+    const todayStr = dateStr || getLocalDateString(new Date(), getDeviceTimezone());
     const { activeRoutineAtom } = get();
     set({ isLoading: true });
 
@@ -182,45 +197,37 @@ export const useEnergyStore = create<EnergyState>((set, get) => ({
         idealMealsPlan: meals,
         isLoading: false,
       });
-    } catch (err) {
-      console.warn('Failed to fetch circadian data:', err);
+    } catch {
       set({ isLoading: false });
     }
   },
 
-  // Derived Selector: circadianPhaseSelector (ARCHITECTURE.md Section 5)
   circadianPhaseSelector: () => {
     return calculateCircadianPhases(get().activeRoutineAtom);
   },
 
-  // Derived Selector: energyTimelineSelector (ARCHITECTURE.md Section 5)
   energyTimelineSelector: () => {
-    const { activeRoutineAtom, selectedEnergyBoostOptionsAtom } = get();
-    return compute24HourEnergyCurve(activeRoutineAtom, selectedEnergyBoostOptionsAtom);
+    const { activeRoutineAtom, selectedEnergyBoostOptionsAtom, dailyBiometrics } = get();
+    return compute24HourEnergyCurve(
+      activeRoutineAtom,
+      selectedEnergyBoostOptionsAtom,
+      dailyBiometrics
+    );
   },
 
-  // Current real-time energy score selector
   currentEnergyScoreSelector: () => {
-    const curve = get().energyTimelineSelector();
-    const now = new Date();
-    const currentHourFloat = now.getHours() + now.getMinutes() / 60;
-
-    // Find nearest curve point
-    let closestPoint = curve[0];
-    let minDiff = 999;
-    for (const point of curve) {
-      const diff = Math.abs(point.hour - currentHourFloat);
-      if (diff < minDiff) {
-        minDiff = diff;
-        closestPoint = point;
-      }
-    }
-
+    const { activeRoutineAtom, selectedEnergyBoostOptionsAtom, dailyBiometrics } = get();
+    const parts = getLocalTimeParts(new Date(), getDeviceTimezone());
+    const ev = energy(
+      parts.decimalHour,
+      activeRoutineAtom,
+      selectedEnergyBoostOptionsAtom,
+      dailyBiometrics
+    );
     return {
-      score: closestPoint.boostedScore,
-      phaseName: closestPoint.phase,
-      color: closestPoint.color,
+      score: ev.boostedScore,
+      phaseName: ev.phase,
+      color: ev.color,
     };
   },
 }));
-

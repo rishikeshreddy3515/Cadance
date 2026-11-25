@@ -4,28 +4,40 @@ import {
   taskService,
   DEFAULT_PROJECTS,
   DEFAULT_LABELS,
-  generateSeedTasks,
 } from '../api/taskService';
 import { STORAGE_KEYS, persistAtomEffect } from '../utils/storage';
 import { useCalendarStore } from './useCalendarStore';
 import { useEnergyStore } from './useEnergyStore';
 import { CalendarEvent } from '../types/calendar';
+import {
+  calculateCircadianPhases,
+  findBestSlot,
+  isHourInWindow,
+} from '../engine/circadianEngine';
+import {
+  addMinutesToTime,
+  getDeviceTimezone,
+  getLocalDateString,
+  getLocalTimeParts,
+  timeToDecimalHour,
+  utcIsoToLocalParts,
+  zonedDateTimeToUtcIso,
+} from '../utils/timezone';
+import { calendarService } from '../api/calendarService';
 
 export interface TaskState {
-  // Atoms from ARCHITECTURE.md Section 5.1
   isSyncingTodosAtom: boolean;
   hasFirstTodoSyncFinishedAtom: boolean;
   processedIdsAtom: string[];
 
-  // Entities
   tasks: Task[];
   projects: TaskProject[];
   labels: TaskLabel[];
-  selectedProjectId: string; // 'all' or specific project ID
+  selectedProjectId: string;
   isLoading: boolean;
   isHydrated: boolean;
+  lastError: string | null;
 
-  // Actions
   hydrate: () => Promise<void>;
   fetchTasks: () => Promise<Task[]>;
   setSelectedProjectId: (projectId: string) => void;
@@ -34,15 +46,17 @@ export interface TaskState {
   deleteTask: (taskId: string) => Promise<void>;
   toggleTaskCompletion: (taskId: string) => Promise<void>;
   moveTaskBetweenProjects: (taskId: string, targetProjectId: string) => Promise<void>;
-  scheduleTaskToTimeline: (taskId: string, targetDateStr?: string) => Promise<void>;
+  scheduleTaskToTimeline: (
+    taskId: string,
+    targetDateOrIso?: string,
+    explicitTimeHHMM?: string
+  ) => Promise<void>;
   syncExternalTodos: () => Promise<void>;
 
-  // Derived Selectors (ARCHITECTURE.md Section 5)
   taskPrioritySelector: (projectIdFilter?: string) => TaskPriorityBuckets;
   overdueTasksCountSelector: () => number;
 }
 
-// Atom Persistence Helpers (ARCHITECTURE.md Section 4.1 & 5.2)
 const hasFirstTodoSyncPersistence = persistAtomEffect<boolean>(
   STORAGE_KEYS.hasFirstTodoSyncFinishedAtom,
   { defaultValue: false }
@@ -69,7 +83,6 @@ const labelsPersistence = persistAtomEffect<TaskLabel[]>(
 );
 
 export const useTaskStore = create<TaskState>((set, get) => ({
-  // Section 5.1 Atoms
   isSyncingTodosAtom: false,
   hasFirstTodoSyncFinishedAtom: false,
   processedIdsAtom: [],
@@ -80,6 +93,7 @@ export const useTaskStore = create<TaskState>((set, get) => ({
   selectedProjectId: 'all',
   isLoading: false,
   isHydrated: false,
+  lastError: null,
 
   hydrate: async () => {
     try {
@@ -112,31 +126,30 @@ export const useTaskStore = create<TaskState>((set, get) => ({
         isHydrated: true,
       });
 
-      // Flush any queued offline mutations
       await taskService.flushPendingMutations();
-
-      // Background fetch latest from remote backend
       const remoteTasks = await taskService.getTasks();
       set({ tasks: remoteTasks || [] });
       await tasksPersistence.save(remoteTasks || []);
-    } catch (err) {
-      console.warn('[useTaskStore] Hydration error:', err);
-      set({ isHydrated: true });
+    } catch (err: any) {
+      if (typeof __DEV__ !== 'undefined' && __DEV__) {
+        console.warn('[useTaskStore] Hydration error:', err);
+      }
+      set({ isHydrated: true, lastError: err?.message || null });
     }
   },
 
   fetchTasks: async (): Promise<Task[]> => {
-    set({ isLoading: true });
+    set({ isLoading: true, lastError: null });
     try {
-      const remoteTasks = await taskService.getTasks();
-      set({ tasks: remoteTasks || [], isLoading: false });
-      await tasksPersistence.save(remoteTasks || []);
-      return remoteTasks || [];
-    } catch (err) {
-      console.warn('[useTaskStore] fetchTasks error:', err);
+      await taskService.flushPendingMutations();
+      const fetched = await taskService.getTasks();
+      set({ tasks: fetched || [], isLoading: false });
+      await tasksPersistence.save(fetched || []);
+      return fetched || [];
+    } catch (err: any) {
+      set({ isLoading: false, lastError: err?.message || 'Failed to load tasks' });
+      return get().tasks;
     }
-    set({ isLoading: false });
-    return get().tasks;
   },
 
   setSelectedProjectId: (projectId: string) => {
@@ -144,30 +157,64 @@ export const useTaskStore = create<TaskState>((set, get) => ({
   },
 
   createTask: async (taskInput: Partial<Task>): Promise<Task> => {
-    const newTask = await taskService.createTask(taskInput);
-    const updated = [newTask, ...get().tasks];
-    set({ tasks: updated });
-    await tasksPersistence.save(updated);
-    return newTask;
+    try {
+      const newTask = await taskService.createTask(taskInput);
+      const updated = [newTask, ...get().tasks];
+      set({ tasks: updated, lastError: null });
+      await tasksPersistence.save(updated);
+      return newTask;
+    } catch (err: any) {
+      set({ lastError: err?.message || 'Failed to create task' });
+      throw err;
+    }
   },
 
   updateTask: async (taskId: string, updates: Partial<Task>): Promise<Task> => {
     const currentTasks = get().tasks;
-    const updatedTasks = currentTasks.map((t) =>
-      t.id === taskId ? { ...t, ...updates, updatedAt: new Date().toISOString() } : t
-    );
+    const target = currentTasks.find((t) => t.id === taskId);
+    const optimistic: Task = {
+      ...(target || ({ id: taskId } as Task)),
+      ...updates,
+      updatedAt: new Date().toISOString(),
+    };
+
+    const updatedTasks = currentTasks.map((t) => (t.id === taskId ? optimistic : t));
     set({ tasks: updatedTasks });
     await tasksPersistence.save(updatedTasks);
 
-    await taskService.updateTask(taskId, updates);
-    return updatedTasks.find((t) => t.id === taskId)!;
+    try {
+      await taskService.updateTask(taskId, updates);
+    } catch (err: any) {
+      // Rollback local state on unexpected synchronous throw
+      set({ tasks: currentTasks, lastError: err?.message || 'Failed to update task' });
+      await tasksPersistence.save(currentTasks);
+      throw err;
+    }
+
+    return optimistic;
   },
 
   deleteTask: async (taskId: string) => {
-    const updated = get().tasks.filter((t) => t.id !== taskId);
-    set({ tasks: updated });
+    const prevTasks = get().tasks;
+    const removed = prevTasks.find((t) => t.id === taskId);
+    const calEventId = removed?.scheduledEventId || `event-task-${taskId}`;
+    const prevCalEvent = useCalendarStore.getState().events.find((e) => e.id === calEventId);
+
+    const updated = prevTasks.filter((t) => t.id !== taskId);
+    set({ tasks: updated, lastError: null });
     await tasksPersistence.save(updated);
-    await taskService.deleteTask(taskId);
+
+    try {
+      await taskService.deleteTask(taskId);
+      await useCalendarStore.getState().removeEvent(calEventId);
+    } catch (err: any) {
+      set({ tasks: prevTasks, lastError: err?.message || 'Failed to delete task' });
+      await tasksPersistence.save(prevTasks);
+      if (prevCalEvent) {
+        useCalendarStore.getState().addEvent(prevCalEvent);
+      }
+      throw err;
+    }
   },
 
   toggleTaskCompletion: async (taskId: string) => {
@@ -177,103 +224,152 @@ export const useTaskStore = create<TaskState>((set, get) => ({
     const nextCompleted = !task.isCompleted;
     await get().updateTask(taskId, {
       isCompleted: nextCompleted,
+      is_completed: nextCompleted,
       completedAt: nextCompleted ? new Date().toISOString() : undefined,
     });
   },
 
   moveTaskBetweenProjects: async (taskId: string, targetProjectId: string) => {
     await get().updateTask(taskId, { projectId: targetProjectId });
-    await taskService.moveBetweenProjects(taskId, targetProjectId);
   },
 
   /**
-   * Schedule to Timeline:
-   * Converts a task into a calendar_event inside the user's matching circadian energy window.
+   * Schedules a task onto the timeline cleanly:
+   * - Supports EITHER `(taskId, 'YYYY-MM-DD', 'HH:MM')`, OR `(taskId, 'YYYY-MM-DDTHH:MM:00')`,
+   *   OR `(taskId)` (which invokes the unified conflict-free circadian slot finder).
+   * - Converts local wall clock into exact UTC ISO `timestamptz` strings (never double-`T`).
    */
-  scheduleTaskToTimeline: async (taskId: string, targetDateStr?: string) => {
+  scheduleTaskToTimeline: async (
+    taskId: string,
+    targetDateOrIso?: string,
+    explicitTimeHHMM?: string
+  ) => {
     const task = get().tasks.find((t) => t.id === taskId);
     if (!task) return;
 
-    const dateStr =
-      targetDateStr ||
-      useCalendarStore.getState().selectedDateAtom ||
-      new Date().toISOString().split('T')[0];
-
+    const timeZone = getDeviceTimezone();
     const energyStore = useEnergyStore.getState();
-    const phases = energyStore.circadianPhaseSelector();
+    const calendarStore = useCalendarStore.getState();
+    const routine = energyStore.activeRoutineAtom;
+    const durationMin = Math.max(
+      5,
+      Math.min(480, task.durationMinutes || task.estimatedDurationMinutes || 45)
+    );
 
-    // Determine optimal time slot based on circadian energy demand
-    let startTimeStr = '09:30';
-    const durationMin = task.estimatedDurationMinutes || 45;
+    let dateStr =
+      calendarStore.selectedDateAtom || getLocalDateString(new Date(), timeZone);
+    let startTimeStr: string | undefined = explicitTimeHHMM;
 
-    if (task.requiredEnergy === 'high') {
-      // High cognitive load -> align with peak energy interval
-      startTimeStr = phases.morningPeakFocus?.start || '09:30';
-    } else if (task.requiredEnergy === 'medium') {
-      // Medium cognitive load -> align with secondary peak window
-      startTimeStr = phases.afternoonPeak?.start || '16:00';
-    } else {
-      // Low cognitive load / administrative -> align with postprandial dip window
-      startTimeStr = phases.postprandialDip?.start || '14:00';
+    if (targetDateOrIso) {
+      if (targetDateOrIso.includes('T')) {
+        const parsed = utcIsoToLocalParts(targetDateOrIso, timeZone);
+        if (parsed) {
+          dateStr = parsed.dateStr;
+          if (!startTimeStr) {
+            startTimeStr = parsed.hhmm;
+          }
+        }
+      } else if (/^\d{4}-\d{2}-\d{2}$/.test(targetDateOrIso)) {
+        dateStr = targetDateOrIso;
+      }
     }
 
-    const [h, m] = startTimeStr.split(':').map(Number);
-    const endMinutesTotal = (h || 9) * 60 + (m || 0) + durationMin;
-    const endH = Math.min(23, Math.floor(endMinutesTotal / 60));
-    const endM = endMinutesTotal % 60;
-    const endTimeStr = `${String(endH).padStart(2, '0')}:${String(endM).padStart(2, '0')}`;
+    if (!startTimeStr) {
+      const nowParts = getLocalTimeParts(new Date(), timeZone);
+      const isTargetToday = dateStr === nowParts.dateStr;
+      const otherOccupied = [
+        ...get()
+          .tasks.filter((t) => t.id !== taskId && !t.isCompleted && t.scheduledStartTime)
+          .map((t) => ({
+            id: t.id,
+            title: t.title,
+            startTime: t.scheduledStartTime,
+            endTime: t.scheduledEndTime,
+            durationMinutes: t.durationMinutes || t.estimatedDurationMinutes || 30,
+          })),
+        ...calendarStore.events
+          .filter((ev) => !ev.isAllDay && ev.id !== `event-task-${task.id}`)
+          .map((ev) => ({
+            id: ev.id,
+            title: ev.title,
+            startTime: ev.startTime,
+            endTime: ev.endTime,
+          })),
+      ];
+
+      const best = findBestSlot({
+        taskTitle: task.title,
+        category: task.taskCategory || task.category || 'deep_work',
+        durationMinutes: durationMin,
+        currentDate: dateStr,
+        nowMinutes: isTargetToday ? nowParts.minutesFromMidnight : 0,
+        routine,
+        existingSlots: otherOccupied,
+        biometrics: energyStore.dailyBiometrics,
+        boosts: energyStore.selectedEnergyBoostOptionsAtom,
+        timeZone,
+      });
+
+      startTimeStr = best.suggested_start_time;
+    }
+
+    const endTimeStr = addMinutesToTime(startTimeStr, durationMin);
+    const startUtcIso = zonedDateTimeToUtcIso(dateStr, startTimeStr, timeZone);
+    const startMs = new Date(startUtcIso).getTime();
+    const endUtcIso = new Date(startMs + durationMin * 60 * 1000).toISOString();
+
+    const phases = calculateCircadianPhases(routine);
+    const startH = timeToDecimalHour(startTimeStr);
+    const peakStartH = timeToDecimalHour(phases.morningPeakFocus.start);
+    const peakEndH = timeToDecimalHour(phases.morningPeakFocus.end);
+    const isInPeak = isHourInWindow(startH, peakStartH, peakEndH);
 
     const newCalendarEvent: CalendarEvent = {
       id: `event-task-${task.id}`,
       calendarId: task.projectId === 'proj-personal' ? 'cal-personal' : 'cal-work',
+      source: 'internal',
       title: task.title,
       description: task.description
         ? `${task.description}\n[Task Priority: ${task.priority.toUpperCase()} | Energy: ${task.requiredEnergy.toUpperCase()}]`
         : `[Task Priority: ${task.priority.toUpperCase()} | Energy: ${task.requiredEnergy.toUpperCase()}]`,
-      startTime: `${dateStr}T${startTimeStr}:00`,
-      endTime: `${dateStr}T${endTimeStr}:00`,
+      startTime: startUtcIso,
+      endTime: endUtcIso,
       isAllDay: false,
+      category: task.taskCategory || task.category || 'deep_work',
       color:
         task.priority === 'urgent'
           ? '#EF4444'
           : task.requiredEnergy === 'high'
-          ? '#8B5CF6'
-          : '#3B82F6',
+            ? '#8B5CF6'
+            : '#3B82F6',
     };
 
-    // Inject into Calendar Storework worklets
-    useCalendarStore.getState().addEvent(newCalendarEvent);
-
-    // Update task with scheduled calendar reference and peak status
-    const routine = energyStore.activeRoutineAtom;
-    const peakStart = routine?.peak_start || routine?.peakStart || '08:30';
-    const peakEnd = routine?.peak_end || routine?.peakEnd || '11:00';
-    const isInPeak = startTimeStr >= peakStart && startTimeStr <= peakEnd;
+    calendarStore.addEvent(newCalendarEvent);
+    const calOk = await calendarService.upsertEvent(newCalendarEvent);
+    if (!calOk) {
+      calendarStore.removeEvent(newCalendarEvent.id);
+      set({ lastError: 'Failed to persist scheduled calendar block' });
+      return;
+    }
 
     await get().updateTask(taskId, {
       scheduledEventId: newCalendarEvent.id,
-      scheduledStartTime: newCalendarEvent.startTime,
-      scheduledEndTime: newCalendarEvent.endTime,
-      scheduled_start: newCalendarEvent.startTime,
-      scheduled_end: newCalendarEvent.endTime,
+      scheduledStartTime: startUtcIso,
+      scheduledEndTime: endUtcIso,
+      scheduled_start: startUtcIso,
+      scheduled_end: endUtcIso,
+      dueDate: task.dueDate || dateStr,
       isInPeakWindow: isInPeak,
       is_in_peak_window: isInPeak,
     });
+
+    void endTimeStr;
   },
 
-  /**
-   * Delta synchronizer for Todoist and ClickUp
-   */
   syncExternalTodos: async () => {
     set({ isSyncingTodosAtom: true });
-
     try {
-      const [todoistRes, clickupRes] = await Promise.all([
-        taskService.syncTodoist(),
-        taskService.syncClickUp(),
-      ]);
-
-      const syncedTotal = (todoistRes.syncedCount || 0) + (clickupRes.syncedCount || 0);
+      await Promise.all([taskService.syncTodoist(), taskService.syncClickUp()]);
       const currentProcessed = get().processedIdsAtom;
       const newProcessed = Array.from(
         new Set([...currentProcessed, ...get().tasks.map((t) => t.id)])
@@ -289,20 +385,15 @@ export const useTaskStore = create<TaskState>((set, get) => ({
         hasFirstTodoSyncPersistence.save(true),
         processedIdsPersistence.save(newProcessed),
       ]);
-    } catch (err) {
-      console.warn('[syncExternalTodos] Sync error:', err);
+    } catch {
       set({ isSyncingTodosAtom: false });
     }
   },
 
-  /**
-   * Derived Selector: taskPrioritySelector (ARCHITECTURE.md Section 5)
-   * Sorts unscheduled and scheduled tasks by priority, overdue status, and circadian energy window.
-   */
   taskPrioritySelector: (projectIdFilter?: string): TaskPriorityBuckets => {
     const { tasks, selectedProjectId } = get();
     const filter = projectIdFilter !== undefined ? projectIdFilter : selectedProjectId;
-    const today = new Date().toISOString().split('T')[0];
+    const today = getLocalDateString(new Date(), getDeviceTimezone());
 
     const targetTasks =
       filter && filter !== 'all' ? tasks.filter((t) => t.projectId === filter) : tasks;
@@ -337,7 +428,6 @@ export const useTaskStore = create<TaskState>((set, get) => ({
       }
     }
 
-    // Sort function: Due date first, then high circadian energy demand first
     const sortFn = (a: Task, b: Task) => {
       if (a.dueDate && b.dueDate && a.dueDate !== b.dueDate) {
         return a.dueDate.localeCompare(b.dueDate);
@@ -356,7 +446,7 @@ export const useTaskStore = create<TaskState>((set, get) => ({
   },
 
   overdueTasksCountSelector: () => {
-    const today = new Date().toISOString().split('T')[0];
+    const today = getLocalDateString(new Date(), getDeviceTimezone());
     return get().tasks.filter((t) => !t.isCompleted && t.dueDate && t.dueDate < today).length;
   },
 }));

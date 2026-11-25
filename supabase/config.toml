@@ -1,0 +1,21 @@
+[project_id = "sdhmyrlprkwzpnqyoanm"]
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public", "graphql_public"]
+extra_search_path = ["public", "extensions"]
+max_rows = 1000
+
+[auth]
+enabled = true
+site_url = "mylifestack://auth/callback"
+additional_redirect_urls = ["https://localhost:3000", "exp://127.0.0.1:8081/**", "mylifestack://auth/callback"]
+jwt_expiry = 3600
+enable_signup = true
+
+[functions.ai-schedule]
+verify_jwt = true
+
+[functions.google-calendar-sync]
+verify_jwt = true

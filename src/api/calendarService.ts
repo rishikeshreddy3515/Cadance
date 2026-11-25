@@ -1,16 +1,24 @@
-import { supabase, isSupabaseConfigured } from './supabaseClient';
+import { supabase, getAuthenticatedSupabaseUser } from './supabaseClient';
 import { storage, STORAGE_KEYS } from '../utils/storage';
 import { Calendar, CalendarEvent, FetchEventsParams } from '../types/calendar';
+import { getDeviceTimezone, getLocalDayUtcBounds } from '../utils/timezone';
+import { normalizeTimestampForDb } from '../utils/taskDbMapper';
+import { googleCalendarService, type GoogleCalendarSyncStatus } from '../services/googleCalendar';
 
-/**
- * Default initial calendars representing typical Lifestack calendar sources
- */
 export const DEFAULT_CALENDARS: Calendar[] = [
   {
     id: 'cal-work',
     name: 'Work & Deep Focus',
     color: '#3B82F6',
     isPrimary: true,
+    source: 'local',
+    isVisible: true,
+  },
+  {
+    id: 'cal-google-primary',
+    name: 'Google Calendar',
+    color: '#38BDF8',
+    isPrimary: false,
     source: 'google',
     isVisible: true,
   },
@@ -27,26 +35,18 @@ export const DEFAULT_CALENDARS: Calendar[] = [
     name: 'Personal & Family',
     color: '#F59E0B',
     isPrimary: false,
-    source: 'outlook',
+    source: 'local',
     isVisible: true,
   },
 ];
 
+export const GUEST_CALENDAR_STORAGE_KEY = 'cadence_guest_calendar_events';
+
 /**
- * Generate seed events around a target date for immediate interactive visualization
+ * Generates sample showcase events strictly for offline/Guest exploration when local store is empty.
  */
 export const generateSeedEvents = (dateStr: string): CalendarEvent[] => {
   return [
-    {
-      id: `seed-all-day-1-${dateStr}`,
-      calendarId: 'cal-energy',
-      title: 'Optimal Circadian Window: Peak Energy',
-      startTime: `${dateStr}T00:00:00`,
-      endTime: `${dateStr}T23:59:59`,
-      isAllDay: true,
-      color: '#10B981',
-      description: 'Cortisol awakening peak window active',
-    },
     {
       id: `seed-event-1-${dateStr}`,
       calendarId: 'cal-energy',
@@ -57,223 +57,260 @@ export const generateSeedEvents = (dateStr: string): CalendarEvent[] => {
       color: '#10B981',
       description: 'Anchor circadian rhythm with outdoor light exposure',
       location: 'Outdoors',
-      recurrenceRule: {
-        frequency: 'DAILY',
-      },
+      recurrenceRule: { frequency: 'DAILY' },
     },
     {
       id: `seed-event-2-${dateStr}`,
       calendarId: 'cal-work',
-      title: 'Deep Work: Core Architecture & Systems',
+      title: 'Deep Work Block (Sample)',
       startTime: `${dateStr}T09:00:00`,
-      endTime: `${dateStr}T11:30:00`,
+      endTime: `${dateStr}T10:30:00`,
       isAllDay: false,
       color: '#3B82F6',
-      description: 'High cognitive demand session during morning energy peak',
-      location: 'Studio / Remote',
-    },
-    {
-      id: `seed-event-3-${dateStr}`,
-      calendarId: 'cal-energy',
-      title: 'Metabolic Break & Ideal Meal',
-      startTime: `${dateStr}T12:00:00`,
-      endTime: `${dateStr}T13:00:00`,
-      isAllDay: false,
-      color: '#06B6D4',
-      description: 'High protein, low glycemic load to minimize postprandial dip',
-    },
-    {
-      id: `seed-event-4-${dateStr}`,
-      calendarId: 'cal-work',
-      title: 'Engineering Sync & Code Reviews',
-      startTime: `${dateStr}T14:00:00`,
-      endTime: `${dateStr}T15:00:00`,
-      isAllDay: false,
-      color: '#3B82F6',
-      description: 'Lifestack Skia Timeline & gesture integration review',
-      location: 'Meet / Virtual Room',
-    },
-    {
-      id: `seed-event-5-${dateStr}`,
-      calendarId: 'cal-personal',
-      title: 'Gym & Zone 2 Cardiovascular Session',
-      startTime: `${dateStr}T17:30:00`,
-      endTime: `${dateStr}T18:45:00`,
-      isAllDay: false,
-      color: '#F59E0B',
-      description: 'Body temperature peak optimal workout timing',
+      description: 'High cognitive demand block during morning energy peak',
     },
     {
       id: `seed-event-6-${dateStr}`,
       calendarId: 'cal-energy',
-      title: 'Evening Wind-down & Blue Light Cutoff',
+      title: 'Evening Wind-down',
       startTime: `${dateStr}T21:30:00`,
       endTime: `${dateStr}T22:30:00`,
       isAllDay: false,
       color: '#8B5CF6',
       description: 'Melatonin onset protection window',
-      recurrenceRule: {
-        frequency: 'DAILY',
-      },
+      recurrenceRule: { frequency: 'DAILY' },
     },
   ];
 };
 
+function mapDbEvent(item: any): CalendarEvent {
+  return {
+    id: item.id,
+    calendarId: item.calendar_id || 'cal-work',
+    userId: item.user_id,
+    externalId: item.external_id || undefined,
+    source: item.source || 'internal',
+    title: item.title,
+    description: item.description,
+    startTime: item.start_time,
+    endTime: item.end_time,
+    isAllDay: Boolean(item.is_all_day),
+    category: item.category,
+    isLocked: Boolean(item.is_locked),
+    color: item.color,
+    location: item.location,
+    recurrenceRule: item.recurrence_rule,
+    recurrenceId: item.recurrence_id,
+    metadata: item.metadata,
+  };
+}
+
 /**
- * Calendar Operations Service
- * Mirroring Section 3.3.B endpoints backed by Supabase calendars & calendar_events tables.
+ * Calendar Operations Service: strictly scopes Supabase reads/writes to authenticated users.
  */
 export const calendarService = {
-  /**
-   * Multi-calendar event fetch (/api/v1/calendar/events/)
-   */
   async fetchEvents(params: FetchEventsParams): Promise<CalendarEvent[]> {
     const { startDate, endDate, calendarIds } = params;
+    const realUser = await getAuthenticatedSupabaseUser();
 
-    if (!isSupabaseConfigured()) {
+    if (!realUser) {
+      const localEvents = await storage.get<CalendarEvent[]>(GUEST_CALENDAR_STORAGE_KEY);
+      if (localEvents && localEvents.length > 0) {
+        return localEvents.filter((e) => !e.isAllDay);
+      }
       return generateSeedEvents(startDate);
     }
 
     try {
+      const timeZone = getDeviceTimezone();
+      const { startUtcIso } = getLocalDayUtcBounds(startDate, timeZone);
+      const { endUtcIso } = getLocalDayUtcBounds(endDate, timeZone);
+
       let query = supabase
         .from('calendar_events')
         .select('*')
+        .eq('user_id', realUser.id)
         .eq('is_all_day', false)
-        .gte('end_time', `${startDate}T00:00:00`)
-        .lte('start_time', `${endDate}T23:59:59`);
+        .gte('end_time', startUtcIso)
+        .lte('start_time', endUtcIso);
 
       if (calendarIds && calendarIds.length > 0) {
         query = query.in('calendar_id', calendarIds);
       }
 
       const { data, error } = await query;
-
-      if (error || !data || data.length === 0) {
-        // Fallback to rich seed events for the active date
-        return generateSeedEvents(startDate);
+      if (error || !data) {
+        return [];
       }
 
-      return data.map((item: any) => ({
-        id: item.id,
-        calendarId: item.calendar_id,
-        userId: item.user_id,
-        title: item.title,
-        description: item.description,
-        startTime: item.start_time,
-        endTime: item.end_time,
-        isAllDay: item.is_all_day ?? false,
-        color: item.color,
-        location: item.location,
-        recurrenceRule: item.recurrence_rule,
-        recurrenceId: item.recurrence_id,
-        metadata: item.metadata,
-      }));
+      return data.map(mapDbEvent);
     } catch (err) {
-      console.warn('[/api/v1/calendar/events/] Fetch error, using seed cache:', err);
-      return generateSeedEvents(startDate);
+      if (typeof __DEV__ !== 'undefined' && __DEV__) {
+        console.warn('[calendarService] Fetch error:', err);
+      }
+      return [];
     }
   },
 
-  /**
-   * All-day milestone fetch (/api/v1/calendar/events/allDay/v2025-05-02)
-   */
   async fetchAllDayEvents(params: FetchEventsParams): Promise<CalendarEvent[]> {
     const { startDate, endDate, calendarIds } = params;
+    const realUser = await getAuthenticatedSupabaseUser();
 
-    if (!isSupabaseConfigured()) {
-      return generateSeedEvents(startDate).filter((e) => e.isAllDay);
+    if (!realUser) {
+      const localEvents = await storage.get<CalendarEvent[]>(GUEST_CALENDAR_STORAGE_KEY);
+      return (localEvents || []).filter((e) => e.isAllDay);
     }
 
     try {
+      const timeZone = getDeviceTimezone();
+      const { startUtcIso } = getLocalDayUtcBounds(startDate, timeZone);
+      const { endUtcIso } = getLocalDayUtcBounds(endDate, timeZone);
+
       let query = supabase
         .from('calendar_events')
         .select('*')
+        .eq('user_id', realUser.id)
         .eq('is_all_day', true)
-        .gte('end_time', `${startDate}T00:00:00`)
-        .lte('start_time', `${endDate}T23:59:59`);
+        .gte('end_time', startUtcIso)
+        .lte('start_time', endUtcIso);
 
       if (calendarIds && calendarIds.length > 0) {
         query = query.in('calendar_id', calendarIds);
       }
 
       const { data, error } = await query;
-
-      if (error || !data || data.length === 0) {
-        return generateSeedEvents(startDate).filter((e) => e.isAllDay);
+      if (error || !data) {
+        return [];
       }
-
-      return data.map((item: any) => ({
-        id: item.id,
-        calendarId: item.calendar_id,
-        userId: item.user_id,
-        title: item.title,
-        description: item.description,
-        startTime: item.start_time,
-        endTime: item.end_time,
-        isAllDay: true,
-        color: item.color,
-        location: item.location,
-        recurrenceRule: item.recurrence_rule,
-        recurrenceId: item.recurrence_id,
-        metadata: item.metadata,
-      }));
-    } catch (err) {
-      console.warn('[/api/v1/calendar/events/allDay/] Fetch error:', err);
-      return generateSeedEvents(startDate).filter((e) => e.isAllDay);
+      return data.map(mapDbEvent);
+    } catch {
+      return [];
     }
   },
 
-  /**
-   * Google Calendar delta sync trigger (/api/v1/calendar/events/sync/google)
-   * Updates lastSyncTimestamp_google in AsyncStorage (Section 4.1).
-   */
-  async syncGoogleCalendar(): Promise<{ timestamp: number; success: boolean }> {
-    const syncTimestamp = Date.now();
+  async saveLocalEvent(event: CalendarEvent): Promise<void> {
+    const existing = (await storage.get<CalendarEvent[]>(GUEST_CALENDAR_STORAGE_KEY)) || [];
+    const filtered = existing.filter((e) => e.id !== event.id);
+    filtered.push(event);
+    await storage.set(GUEST_CALENDAR_STORAGE_KEY, filtered);
+  },
+
+  async upsertEvent(event: CalendarEvent): Promise<boolean> {
+    const realUser = await getAuthenticatedSupabaseUser();
+    if (!realUser) {
+      await this.saveLocalEvent(event);
+      return true;
+    }
+
     try {
-      if (isSupabaseConfigured()) {
-        await supabase.functions.invoke('google-calendar-sync', {
-          body: { lastSyncTimestamp: syncTimestamp },
-        }).catch(() => {
-          // Graceful fallback if edge function not yet configured
-        });
-      }
+      const timeZone = getDeviceTimezone();
+      const startIso = normalizeTimestampForDb(event.startTime, timeZone) || event.startTime;
+      const endIso = normalizeTimestampForDb(event.endTime, timeZone) || event.endTime;
 
-      await storage.set(STORAGE_KEYS.lastSyncTimestamp_google, syncTimestamp);
-      return { timestamp: syncTimestamp, success: true };
-    } catch (err) {
-      console.warn('[/api/v1/calendar/events/sync/google] Sync warning:', err);
-      await storage.set(STORAGE_KEYS.lastSyncTimestamp_google, syncTimestamp);
-      return { timestamp: syncTimestamp, success: true };
+      const { error } = await supabase.from('calendar_events').upsert(
+        {
+          id: event.id,
+          user_id: realUser.id,
+          calendar_id: event.calendarId || 'cal-work',
+          source: event.source || 'internal',
+          title: event.title,
+          description: event.description || null,
+          start_time: startIso,
+          end_time: endIso,
+          is_all_day: Boolean(event.isAllDay),
+          category: event.category || 'deep_work',
+          color: event.color || '#3B82F6',
+          location: event.location || null,
+        },
+        { onConflict: 'id' }
+      );
+      return !error;
+    } catch {
+      return false;
     }
   },
 
-  /**
-   * Reschedule or update event timing (supporting canvas drag-and-drop)
-   */
-  async updateEventTiming(
-    eventId: string,
-    newStartTime: string,
-    newEndTime: string
-  ): Promise<boolean> {
-    if (!isSupabaseConfigured()) {
+  async deleteEvent(eventId: string): Promise<boolean> {
+    const realUser = await getAuthenticatedSupabaseUser();
+    if (!realUser) {
+      const existing = (await storage.get<CalendarEvent[]>(GUEST_CALENDAR_STORAGE_KEY)) || [];
+      await storage.set(
+        GUEST_CALENDAR_STORAGE_KEY,
+        existing.filter((e) => e.id !== eventId)
+      );
       return true;
     }
 
     try {
       const { error } = await supabase
         .from('calendar_events')
+        .delete()
+        .eq('id', eventId)
+        .eq('user_id', realUser.id);
+      return !error;
+    } catch {
+      return false;
+    }
+  },
+
+  async syncGoogleCalendar(): Promise<{
+    timestamp: number;
+    success: boolean;
+    status: GoogleCalendarSyncStatus;
+    error?: string;
+    eventsCount: number;
+  }> {
+    const syncTimestamp = Date.now();
+    const res = await googleCalendarService.syncCalendarEvents();
+    const success = res.status === 'connected';
+    if (success) {
+      await storage.set(STORAGE_KEYS.lastSyncTimestamp_google, syncTimestamp);
+    }
+    return {
+      timestamp: syncTimestamp,
+      success,
+      status: res.status,
+      error: res.error,
+      eventsCount: res.events.length,
+    };
+  },
+
+  async updateEventTiming(
+    eventId: string,
+    newStartTime: string,
+    newEndTime: string
+  ): Promise<boolean> {
+    const realUser = await getAuthenticatedSupabaseUser();
+    if (!realUser) {
+      const existing = (await storage.get<CalendarEvent[]>(GUEST_CALENDAR_STORAGE_KEY)) || [];
+      const updated = existing.map((ev) =>
+        ev.id === eventId ? { ...ev, startTime: newStartTime, endTime: newEndTime } : ev
+      );
+      await storage.set(GUEST_CALENDAR_STORAGE_KEY, updated);
+      return true;
+    }
+
+    try {
+      const timeZone = getDeviceTimezone();
+      const startIso = normalizeTimestampForDb(newStartTime, timeZone) || newStartTime;
+      const endIso = normalizeTimestampForDb(newEndTime, timeZone) || newEndTime;
+
+      const { error } = await supabase
+        .from('calendar_events')
         .update({
-          start_time: newStartTime,
-          end_time: newEndTime,
+          start_time: startIso,
+          end_time: endIso,
           updated_at: new Date().toISOString(),
         })
-        .eq('id', eventId);
+        .eq('id', eventId)
+        .eq('user_id', realUser.id);
 
       return !error;
     } catch (err) {
-      console.warn('Failed to update event timing in Supabase:', err);
+      if (typeof __DEV__ !== 'undefined' && __DEV__) {
+        console.warn('[calendarService] Failed updating event timing:', err);
+      }
       return false;
     }
   },
 };
-
