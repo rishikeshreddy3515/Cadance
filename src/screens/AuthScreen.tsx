@@ -31,6 +31,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthSuccess, onClose }
   const {
     signInWithPassword,
     signUpWithPassword,
+    resetPasswordForEmail,
     signInWithGoogle,
     signInAsGuest,
     isLoading,
@@ -91,18 +92,19 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthSuccess, onClose }
     }
 
     if (isSignUp) {
-      const { error: signUpError } = await signUpWithPassword(trimmedEmail, password);
-      if (!signUpError) {
-        if (useAuthStore.getState().status !== 'authenticated') {
-          await signInWithPassword(trimmedEmail, password);
-        }
+      const signUpRes = await signUpWithPassword(trimmedEmail, password);
+      if (signUpRes.needsEmailConfirmation) {
+        setNoticeMessage(signUpRes.error?.message || 'Check your email to confirm your account.');
+        return;
+      }
+      if (!signUpRes.error) {
+        await verifyOnboardingAndProceed();
       }
     } else {
-      await signInWithPassword(trimmedEmail, password);
-    }
-
-    if (useAuthStore.getState().status === 'authenticated') {
-      await verifyOnboardingAndProceed();
+      const signInRes = await signInWithPassword(trimmedEmail, password);
+      if (!signInRes.error) {
+        await verifyOnboardingAndProceed();
+      }
     }
   };
 
@@ -110,9 +112,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthSuccess, onClose }
     if (isLoading || isGoogleSignInInProgress) return;
     clearError();
     setNoticeMessage(null);
-    await signInWithGoogle();
-    if (useAuthStore.getState().status === 'authenticated') {
+    const res = await signInWithGoogle();
+    if (!res.error && !res.cancelled) {
       await verifyOnboardingAndProceed();
+    } else if (res.cancelled) {
+      setNoticeMessage('Google sign-in was cancelled. You can continue using Guest mode.');
     }
   };
 
@@ -121,6 +125,20 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthSuccess, onClose }
     setNoticeMessage(null);
     await signInAsGuest();
     await verifyOnboardingAndProceed();
+  };
+
+  const handleForgotPassword = async () => {
+    clearError();
+    setNoticeMessage(null);
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail || !trimmedEmail.includes('@')) {
+      setError('Enter your account email above to receive a password reset link.');
+      return;
+    }
+    const res = await resetPasswordForEmail(trimmedEmail);
+    if (!res.error) {
+      setNoticeMessage('Password reset link sent. Check your inbox and open the link to sign back in.');
+    }
   };
 
   const switchMode = (mode: 'signin' | 'signup') => {
@@ -300,10 +318,22 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthSuccess, onClose }
                   style={styles.eyeToggleBtn}
                   onPress={() => setShowPassword((prev) => !prev)}
                   activeOpacity={0.7}
+                  accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}
                 >
                   <Text style={styles.eyeToggleText}>{showPassword ? 'Hide' : 'Show'}</Text>
                 </TouchableOpacity>
               </View>
+              {!isSignUp && (
+                <TouchableOpacity
+                  style={styles.forgotPasswordBtn}
+                  onPress={handleForgotPassword}
+                  disabled={isLoading}
+                  activeOpacity={0.75}
+                  accessibilityLabel="Send password reset email"
+                >
+                  <Text style={styles.forgotPasswordText}>Forgot password?</Text>
+                </TouchableOpacity>
+              )}
             </View>
 
             {/* Primary Action Button (Sign In or Create Account) */}
@@ -552,6 +582,16 @@ const styles = StyleSheet.create({
     color: '#0A0B0D',
     fontSize: 16,
     fontWeight: '700',
+  },
+  forgotPasswordBtn: {
+    alignSelf: 'flex-end',
+    paddingVertical: 6,
+    marginTop: 4,
+  },
+  forgotPasswordText: {
+    color: '#38E1B0',
+    fontSize: 12.5,
+    fontWeight: '600',
   },
   buttonDisabled: {
     opacity: 0.6,
