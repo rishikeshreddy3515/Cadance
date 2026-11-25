@@ -38,11 +38,22 @@ npm --prefix website install
 
 ## Running & Verifying Locally
 
-### Mobile App
+### Mobile App (Development Build Primary Path)
+
+Cadence uses an **Android Development Build** (`expo-dev-client`) as the main runtime path because Health Connect, on-device calendar, and local notifications require native modules unavailable in stock Expo Go. Guest-mode UI-only checks in Expo Go may still run cleanly, but full hardware/native testing requires a dev build.
+
+See [DEV_BUILD.md](DEV_BUILD.md) for full Windows JDK 17 + Android Studio + `adb` setup and EAS cloud build instructions.
 
 ```powershell
-# Start Metro / Expo Go
-npx expo start
+# Build & install local Android dev client on connected USB device / emulator
+npx expo run:android
+
+# Start Metro for an already-installed dev build
+npx expo start --dev-client --clear
+
+# Or build dev client APK / standalone test APK in EAS cloud:
+npx eas-cli@latest build --profile development --platform android
+npx eas-cli@latest build --profile preview --platform android
 
 # Unit tests (Node built-in test runner + TypeScript strip-types)
 npm test
@@ -57,8 +68,6 @@ npx expo-doctor
 # Verify production Android JS/Hermes bundle export
 npx expo export --platform android
 ```
-
-> **Note on Health Connect**: `react-native-health-connect` requires a custom development build (`npx expo run:android` or `eas build --profile development --platform android`); Expo Go displays a non-fatal compatibility message when Health Connect is unavailable.
 
 ### Marketing Website (`website/`)
 
