@@ -259,6 +259,7 @@ export const calendarService = {
     status: GoogleCalendarSyncStatus;
     error?: string;
     eventsCount: number;
+    events: CalendarEvent[];
   }> {
     const syncTimestamp = Date.now();
     const res = await googleCalendarService.syncCalendarEvents();
@@ -272,6 +273,7 @@ export const calendarService = {
       status: res.status,
       error: res.error,
       eventsCount: res.events.length,
+      events: res.events,
     };
   },
 

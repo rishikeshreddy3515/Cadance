@@ -297,6 +297,9 @@ export const useCalendarStore = create<CalendarState>((set, get) => ({
     set({ isLoading: true, lastSyncError: null });
     try {
       const res = await calendarService.syncGoogleCalendar();
+      for (const ev of res.events) {
+        get().addEvent(ev);
+      }
       set({
         lastSyncTimestamp: res.success ? res.timestamp : get().lastSyncTimestamp,
         lastSyncStatus: res.status,

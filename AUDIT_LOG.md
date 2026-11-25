@@ -43,6 +43,7 @@ Host Runtime: Windows / PowerShell · Node `v24.19.0` · npm `11.17.0`
 | 9 | Section 3 / App Shell, Lint, Accessibility & EAS | Unused imports (`StyleSheet`, `runOnJS`) caused `expo lint` warnings; missing Android hardware `BackHandler`; silent `catch` drops in `RhythmSetupModal` & `OnboardingScreen`; missing `KeyboardAvoidingView` in `NewTaskScreen`; `ConnectScreen` claimed two-way Calendar sync; missing `ios.bundleIdentifier` and `eas.json`. | Cleaned unused imports; added Android `BackHandler` modal dismissal & focused Zustand selectors in `App.tsx`; surfaced save errors + added `accessibilityLabel`s; wrapped `NewTaskScreen` in `KeyboardAvoidingView`; corrected `ConnectScreen` to read-only Calendar copy; added `ios.bundleIdentifier`, `eas.json`, and `supabase/.temp/` gitignore rules; synced `aiScheduler.test.ts` & UI screens. | `npm test` (60/60), `tsc` (0), `expo lint` (0 errors, 0 warnings); commit `c4757e9`. |
 | 10 | Section 3 / Website Security Dependencies | `next@15.1.4`, `vitest@2.1.9`, and transitive `@typescript-eslint`/`minimatch`/`sharp`/`tinypool` carried 15 audit advisories (3 critical, 3 high, 9 moderate). | Upgraded `next`, `@next/mdx`, and `eslint-config-next` to `15.5.29`, upgraded `vitest` to `5.1.1` + `vite` `^8.0.0`, updated `next-env.d.ts`, and ran `npm audit fix` (reduced advisories from `15` -> `2`: `0` critical, `1` high bundled `next/node_modules/postcss <=8.5.22` requiring Next 16 breaking major upgrade). | `website/` `tsc` (0), `next lint` (0 warnings/errors), `vitest` (6/6), `next build` (19/19 routes); commits `346865d`, `3b8d43c`. |
 | 11 | Section 4 & 5 / Docs & Runbooks | Missing root setup documentation (`README.md`) and consolidated operator deployment / manual verification checklist. | Authored [`README.md`](README.md) and [`HUMAN_ACTIONS.md`](HUMAN_ACTIONS.md) with verified Gemini model IDs, exact PowerShell Supabase CLI workflow, Google OAuth setup, and device smoke test script. | Verified CLI `supabase 3.4.0` (`AccessTokenRequiredError`); commit `761a6c8`. |
+| 12 | Section 3 & 5 / Cycle Break, All-Day TZ & Docs Alignment | Metro warned of circular import `calendarService -> googleCalendar -> useCalendarStore -> calendarService`; all-day Google Calendar DB upserts skipped `normalizeTimestampForDb`; docs used `lifestack://auth/callback` instead of `mylifestack://auth/callback`. | Removed `useCalendarStore` import from `googleCalendar.ts` and returned synced events cleanly through `calendarService`/`useCalendarStore`/`syncService`; normalized DB upsert timestamps via `normalizeTimestampForDb`; aligned `mylifestack://auth/callback` & `sdhmyrlprkwzpnqyoanm`; added `.env` notice & explicit `Conditionally ready` verdict. | `npm test` (60/60), `tsc` (0), `expo lint` (0 errors), `expo export` (1751 modules), `expo-doctor` (18/20 offline; `ENOTFOUND exp.host`). |
 
 ---
 
@@ -50,10 +51,10 @@ Host Runtime: Windows / PowerShell · Node `v24.19.0` · npm `11.17.0`
 
 | Check | Target | Latest Result | Status |
 | :--- | :--- | :--- | :--- |
-| `npm test` | Mobile App | `60/60` pass, `0` failed, `0` skipped (`788.8ms`) | `PASS` |
+| `npm test` | Mobile App | `60/60` pass, `0` failed, `0` skipped (`1697.5ms`) | `PASS` |
 | `npx tsc --noEmit` | Mobile App | `0` TypeScript errors | `PASS` |
 | `npx expo lint` | Mobile App | `0` errors, `0` warnings | `PASS` |
-| `npx expo-doctor` | Mobile App | `20/20` checks passed | `PASS` |
+| `npx expo-doctor` | Mobile App | `18/20` passed offline (`2` remote checks failed: `ENOTFOUND exp.host`; `20/20` earlier online) | `PARTIAL` |
 | `npx expo export --platform android` | Mobile App | Bundled `1751` modules + `27` fonts into `5.5MB` `.hbc` | `PASS` |
 | `npm audit --audit-level=high` | Mobile App | `0` critical/high (`10` moderate dev/CLI advisories) | `PASS` |
 | `npm run typecheck` | `website/` | `0` TypeScript errors | `PASS` |

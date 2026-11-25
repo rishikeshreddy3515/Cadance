@@ -8,13 +8,13 @@ All automated code repairs, local tests, static security scans, and builds have 
 
 - [ ] **Revoke any previously exposed `AQ.` / Gemini API key** in Google AI Studio / Google Cloud Console (`APIs & Services -> Credentials`).
 - [ ] **Create a new Gemini API key** restricted strictly to the **Generative Language API** (`generativelanguage.googleapis.com`). Never share it with client builds or `.env` files shipped with Expo.
-- [ ] **Verify local `.env` hygiene** in both root and `website/`:
+- [ ] **Update local `.env` with real Supabase credentials** *(currently root `.env` still holds placeholder `https://your-project.supabase.co` and `your-supabase-anon-key`)*:
   - Root `.env` must contain ONLY:
     ```dotenv
-    EXPO_PUBLIC_SUPABASE_URL=https://<YOUR_PROJECT_REF>.supabase.co
+    EXPO_PUBLIC_SUPABASE_URL=https://sdhmyrlprkwzpnqyoanm.supabase.co
     EXPO_PUBLIC_SUPABASE_ANON_KEY=<YOUR_SUPABASE_ANON_KEY>
     ```
-  - Ensure `EXPO_PUBLIC_GEMINI_API_KEY` and any `SERVICE_ROLE` key are **NOT** present in root `.env`.
+  - Never paste `GEMINI_API_KEY`, `EXPO_PUBLIC_GEMINI_API_KEY`, or any `SERVICE_ROLE` key into root `.env`.
   - Confirm `website/.env.local` (or hosting env vars) sets `NEXT_PUBLIC_SUPABASE_URL` and server-only `SUPABASE_SERVICE_ROLE_KEY` for `website/src/app/api/waitlist/route.ts`.
 
 ---
@@ -30,7 +30,7 @@ Use `npx --yes supabase` (verified `v3.4.0` locally) or install Supabase CLI (`s
 
 - [ ] **2. Link your Supabase project**:
   ```powershell
-  npx --yes supabase link --project-ref <YOUR_PROJECT_REF>
+  npx --yes supabase link --project-ref sdhmyrlprkwzpnqyoanm
   ```
 
 - [ ] **3. Push all SQL migrations**:
@@ -44,7 +44,9 @@ Use `npx --yes supabase` (verified `v3.4.0` locally) or install Supabase CLI (`s
   npx --yes supabase secrets set `
     GEMINI_API_KEY="<YOUR_NEW_GEMINI_API_KEY>" `
     GEMINI_MODEL="gemini-3.8-flash" `
-    GEMINI_MODEL_FALLBACKS="gemini-3.6-flash,gemini-3.5-flash-lite,gemini-2.5-flash-lite"
+    GEMINI_MODEL_FALLBACKS="gemini-3.6-flash,gemini-3.5-flash-lite,gemini-2.5-flash-lite" `
+    GOOGLE_CLIENT_ID="<YOUR_GOOGLE_OAUTH_CLIENT_ID>" `
+    GOOGLE_CLIENT_SECRET="<YOUR_GOOGLE_OAUTH_CLIENT_SECRET>"
   ```
 
 - [ ] **5. Deploy both Edge Functions**:
@@ -56,12 +58,12 @@ Use `npx --yes supabase` (verified `v3.4.0` locally) or install Supabase CLI (`s
 - [ ] **6. Verify Waitlist table for marketing website** (`website/supabase/waitlist.sql`):
   - Apply `website/supabase/waitlist.sql` in the SQL Editor (or dedicated project) so `POST /api/waitlist` inserts cleanly.
 
-- [ ] **7. Smoke test `ai-schedule` via `curl.exe`** *(replace placeholders with real signed-in user JWT and project URL)*:
+- [ ] **7. Smoke test `ai-schedule` via `curl.exe`** *(replace placeholders with real signed-in user JWT and anon key)*:
   ```powershell
   # 1) Obtain an authenticated user JWT via sign-in (anonymous/guest tokens are intentionally rejected with 401):
   $USER_JWT = "<PASTE_SIGNED_IN_USER_ACCESS_TOKEN>"
   $ANON_KEY = "<PASTE_EXPO_PUBLIC_SUPABASE_ANON_KEY>"
-  $URL = "https://<YOUR_PROJECT_REF>.supabase.co/functions/v1/ai-schedule"
+  $URL = "https://sdhmyrlprkwzpnqyoanm.supabase.co/functions/v1/ai-schedule"
 
   curl.exe -s -X POST $URL `
     -H "Authorization: Bearer $USER_JWT" `
@@ -75,17 +77,17 @@ Use `npx --yes supabase` (verified `v3.4.0` locally) or install Supabase CLI (`s
 ## 3. Supabase Dashboard & Google Cloud Console Setup
 
 - [ ] **Supabase Dashboard -> Authentication -> URL Configuration**:
-  - Set **Site URL** to your production site or mobile scheme fallback.
+  - Set **Site URL** to `mylifestack://auth/callback` (or your production domain).
   - Add **Redirect URLs**:
-    - `lifestack://auth/callback`
+    - `mylifestack://auth/callback`
     - Expo Go dev URL if testing via Expo Go (e.g., `exp://<YOUR_LAN_IP>:8081/--/auth/callback`)
 - [ ] **Supabase Dashboard -> Authentication -> Providers**:
-  - Enable **Email** provider (confirm password reset template links pass `token_hash` & `type` or PKCE `?code=` to `lifestack://auth/callback`).
+  - Enable **Email** provider (confirm password reset template links pass `token_hash` & `type` or PKCE `?code=` to `mylifestack://auth/callback`).
   - Enable **Google** provider with OAuth credentials from Google Cloud Console.
 - [ ] **Google Cloud Console -> OAuth 2.0 & APIs**:
   - Enable **Google Calendar API**.
   - Request strictly the read-only scope used by the app: `https://www.googleapis.com/auth/calendar.readonly`.
-  - Add authorized redirect URI: `https://<YOUR_PROJECT_REF>.supabase.co/auth/v1/callback`.
+  - Add authorized redirect URI: `https://sdhmyrlprkwzpnqyoanm.supabase.co/auth/v1/callback`.
   - Configure Android OAuth client ID with package `com.cadence.app` and your signing SHA-1 (`eas credentials` / debug keystore SHA-1).
   - Add your QA tester accounts under OAuth consent screen Test Users (or submit for verification before public launch).
 

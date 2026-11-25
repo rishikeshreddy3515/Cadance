@@ -7,7 +7,7 @@ import {
   saveGoogleProviderTokens,
   clearGoogleProviderTokens,
 } from '../api/supabaseClient';
-import { useCalendarStore } from '../store/useCalendarStore';
+import { normalizeTimestampForDb } from '../utils/taskDbMapper';
 import {
   getDeviceTimezone,
   getLocalDateString,
@@ -261,12 +261,6 @@ export const googleCalendarService = {
       return { events: [], status: resolvedStatus, error: errorMsg };
     }
 
-    // Hydrate local calendar store cleanly
-    const calendarStore = useCalendarStore.getState();
-    for (const ev of events) {
-      calendarStore.addEvent(ev);
-    }
-
     // Persist synced events for real user
     const targetUserId = userId && userId !== 'guest-user-12345' ? userId : realUser.id;
     if (events.length > 0 && targetUserId) {
@@ -279,8 +273,8 @@ export const googleCalendarService = {
           source: 'google_calendar',
           title: ev.title,
           description: ev.description || '',
-          start_time: ev.startTime,
-          end_time: ev.endTime,
+          start_time: normalizeTimestampForDb(ev.startTime, timeZone) || ev.startTime,
+          end_time: normalizeTimestampForDb(ev.endTime, timeZone) || ev.endTime,
           is_all_day: Boolean(ev.isAllDay),
           category: ev.category || classifyEventCategory(ev.title, ev.description),
           color: ev.color,

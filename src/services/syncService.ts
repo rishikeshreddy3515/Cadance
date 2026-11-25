@@ -2,6 +2,7 @@ import { storage } from '../utils/storage';
 import { healthConnectService, isHealthConnectAvailable, getHealthConnectStatus } from './healthConnect';
 import { googleCalendarService, type GoogleCalendarSyncStatus } from './googleCalendar';
 import { useAuthStore } from '../store/useAuthStore';
+import { useCalendarStore } from '../store/useCalendarStore';
 import { DailyBiometrics } from '../types/energy';
 import { getGoogleProviderTokens } from '../api/supabaseClient';
 
@@ -123,6 +124,12 @@ export const syncService = {
 
     if (config.gcal) {
       const gcalRes = await googleCalendarService.syncCalendarEvents(providerToken, userId);
+      if (gcalRes.events.length > 0) {
+        const calendarStore = useCalendarStore.getState();
+        for (const ev of gcalRes.events) {
+          calendarStore.addEvent(ev);
+        }
+      }
       eventsCount = gcalRes.events.length;
       gcalStatus = gcalRes.status;
       gcalError = gcalRes.error;

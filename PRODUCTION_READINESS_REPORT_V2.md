@@ -8,21 +8,22 @@
 
 ## Executive Verdict
 
-- **Mobile App, Shared AI Contract, SQL Schema/RLS, and Website Codebase:** Verified locally across unit tests (`60/60` mobile, `6/6` website), strict TypeScript (`0` errors in both), ESLint (`0` errors / `0` warnings in both), Expo Doctor (`20/20`), Android Hermes export (`1751` modules), and Next.js production build (`19/19` routes).
-- **Remote Cloud & Physical Hardware Gate:** Remote Supabase deployment (`db push`, `secrets set`, `functions deploy`), live authenticated Gemini calls, Google Cloud OAuth flows, and Android Health Connect device permissions remain **`NOT TESTED`** until the operator logs into Supabase CLI (`AccessTokenRequiredError`), rotates the exposed API key, and completes [HUMAN_ACTIONS.md](HUMAN_ACTIONS.md).
+- **Verdict: `Conditionally ready`** *(Codebase, tests, and local builds pass cleanly; production launch is gated strictly on live credential setup, key rotation, remote Supabase deployment, and physical-device QA listed in [HUMAN_ACTIONS.md](HUMAN_ACTIONS.md).)*
+- **Local Verification Status:** Verified locally across unit tests (`60/60` mobile, `6/6` website), strict TypeScript (`0` errors in both), ESLint (`0` errors / `0` warnings in both), Android Hermes export (`1751` modules), Next.js production build (`19/19` routes), and `expo-doctor` (`18/20` offline after `ENOTFOUND exp.host`; `20/20` earlier when online).
+- **Current Blocker for Live Cloud Features:** Root `.env` still contains placeholder `https://your-project.supabase.co` / `your-supabase-anon-key`, `GEMINI_API_KEY` must be configured in Supabase Edge Function secrets by the operator, and remote Supabase deployment (`db push`, `secrets set`, `functions deploy`) + Google OAuth + physical Android Health Connect verification remain **`NOT TESTED`** until [HUMAN_ACTIONS.md](HUMAN_ACTIONS.md) is completed.
 
 ---
 
 ## 1. Local Verification Matrix (Post-Final Code Edits)
 
-Every check below was executed directly in this session after the final code/dependency commits (`3b8d43c` and earlier):
+Every check below reflects the latest run after the final code/dependency edits:
 
 | Component | Command | Result | Status |
 | :--- | :--- | :--- | :--- |
-| Mobile Unit Tests | `npm test` | `60/60` pass, `0` fail, `0` skipped (`788.8ms`) | **PASS** |
+| Mobile Unit Tests | `npm test` | `60/60` pass, `0` fail, `0` skipped (`1697.5ms`) | **PASS** |
 | Mobile TypeScript | `npx tsc --noEmit` | Exit `0`, zero type errors | **PASS** |
 | Mobile Linter | `npx expo lint` | Exit `0`, `0` errors, `0` warnings | **PASS** |
-| Expo Config & Deps | `npx expo-doctor` | `20/20` checks passed | **PASS** |
+| Expo Config & Deps | `npx expo-doctor` | `18/20` passed (`2` remote checks failed offline: `ENOTFOUND exp.host`; `20/20` earlier online) | **PARTIAL** |
 | Android Production Bundle | `npx expo export --platform android` | Bundled `1751` modules + `27` fonts into `5.5MB` `.hbc` | **PASS** |
 | Root Security Audit | `npm audit --audit-level=high` | Exit `0` (`0` critical/high; `10` moderate dev/Expo CLI advisories) | **PASS** |
 | Website TypeScript | `npm --prefix website run typecheck` | Exit `0`, zero type errors | **PASS** |
@@ -62,7 +63,8 @@ Every check below was executed directly in this session after the final code/dep
 | M1 | **Website accuracy, math drift & missing OG asset:** Legal/pricing copy falsely claimed two-way Calendar writes, contained `[CONTACT_EMAIL]`/`[DOMAIN]` placeholders, rendered literal `\$300`, referenced 404 `/og-image.png`, and `energy-math.ts` diverged from `circadianEngine.ts`. | Updated privacy/pricing/legal/footer copy to reflect read-only `calendar.readonly`, AI, and Health Connect reality; fixed `\$` escapes; synced Balancer (`+2.5h..+5.5h`) & `-8.5h` caffeine cutoff across code, copy, and tests; added `opengraph-image.tsx` + `website/.gitignore`. | `172e6f8` |
 | M2 | **Expo SDK 58 dependency drift (`19/20` doctor):** 9 Expo packages lagged SDK 58 expected versions. | Ran `npx expo install --fix` and configured `expo-status-bar` plugin (`expo-doctor` now `20/20`). | `2d1d14a` |
 | M3 | **Runtime pin & UI/App shell polish:** Missing `.nvmrc`/`engines`, lint warnings (`StyleSheet`, `runOnJS`), missing Android `BackHandler`, silent catch drops in `RhythmSetupModal`/`OnboardingScreen`, missing `KeyboardAvoidingView` in `NewTaskScreen`, and missing `ios.bundleIdentifier`/`eas.json`. | Added `.nvmrc` + `engines.node >= 22.13.0`, fixed lint warnings, wired Android `BackHandler` + focused Zustand selectors, surfaced UI errors, added `KeyboardAvoidingView`, updated `ConnectScreen` copy, and added `eas.json` & `ios.bundleIdentifier`. | `ad315ba`, `c4757e9` |
-| L1 | **Operator documentation & runbooks:** Root `README.md` was absent and deployment steps lacked verified model/CLI commands. | Authored `README.md`, `HUMAN_ACTIONS.md`, and `AUDIT_LOG.md`. | `761a6c8`, HEAD |
+| M4 | **Google Calendar require cycle, all-day DB TZ & deep-link doc mismatch:** Metro warned of circular import `calendarService -> googleCalendar -> useCalendarStore -> calendarService`; Google all-day DB upserts skipped `normalizeTimestampForDb`; docs listed `lifestack://auth/callback` instead of `mylifestack://auth/callback`. | Broke cycle by returning synced events cleanly via `calendarService`/`useCalendarStore`/`syncService`; normalized upsert timestamps via `normalizeTimestampForDb`; updated docs/runbooks to `mylifestack://auth/callback` and `sdhmyrlprkwzpnqyoanm`. | Current HEAD |
+| L1 | **Operator documentation & runbooks:** Root `README.md` was absent and deployment steps lacked verified model/CLI commands. | Authored `README.md`, `HUMAN_ACTIONS.md`, and `AUDIT_LOG.md`. | `761a6c8`, `3b2a15d`, HEAD |
 
 ---
 
@@ -78,6 +80,6 @@ Every check below was executed directly in this session after the final code/dep
 ## 4. Next Steps Before Release
 
 Complete the ordered checklist in [HUMAN_ACTIONS.md](HUMAN_ACTIONS.md), prioritizing:
-1. Revoke the previously exposed Gemini/`AQ.` API key and generate a fresh API-restricted key.
-2. Authenticate with `npx --yes supabase login`, link the project, push migrations (`supabase db push`), set `GEMINI_API_KEY` / `GEMINI_MODEL=gemini-3.8-flash` / `GEMINI_MODEL_FALLBACKS`, and deploy `ai-schedule` and `google-calendar-sync`.
-3. Configure `lifestack://auth/callback`, Google Cloud `calendar.readonly` OAuth credentials, and run the physical Android dev-build smoke test script in [HUMAN_ACTIONS.md](HUMAN_ACTIONS.md).
+1. Revoke the previously exposed Gemini/`AQ.` API key, generate a fresh API-restricted key, and replace the placeholder URL/anon key currently in root `.env` (`EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_ANON_KEY`).
+2. Authenticate with `npx --yes supabase login`, link `sdhmyrlprkwzpnqyoanm`, push migrations (`supabase db push`), set `GEMINI_API_KEY` / `GEMINI_MODEL=gemini-3.8-flash` / `GEMINI_MODEL_FALLBACKS` / `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`, and deploy `ai-schedule` and `google-calendar-sync`.
+3. Configure `mylifestack://auth/callback` in Supabase Auth Redirect URLs, configure Google Cloud `calendar.readonly` OAuth credentials, and run the physical Android dev-build smoke test script in [HUMAN_ACTIONS.md](HUMAN_ACTIONS.md).

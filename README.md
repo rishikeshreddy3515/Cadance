@@ -88,14 +88,16 @@ Use `npx supabase` (or install Supabase CLI via Scoop: `scoop bucket add supabas
 
 ```powershell
 npx supabase login
-npx supabase link --project-ref <YOUR_PROJECT_REF>
+npx supabase link --project-ref sdhmyrlprkwzpnqyoanm
 npx supabase db push
 
 # Set server-side secrets (never prefix custom secret names with SUPABASE_)
 npx supabase secrets set `
   GEMINI_API_KEY="<YOUR_NEW_GEMINI_API_KEY>" `
   GEMINI_MODEL="gemini-3.8-flash" `
-  GEMINI_MODEL_FALLBACKS="gemini-3.6-flash,gemini-3.5-flash-lite,gemini-2.5-flash-lite"
+  GEMINI_MODEL_FALLBACKS="gemini-3.6-flash,gemini-3.5-flash-lite,gemini-2.5-flash-lite" `
+  GOOGLE_CLIENT_ID="<YOUR_GOOGLE_OAUTH_CLIENT_ID>" `
+  GOOGLE_CLIENT_SECRET="<YOUR_GOOGLE_OAUTH_CLIENT_SECRET>"
 
 npx supabase functions deploy ai-schedule
 npx supabase functions deploy google-calendar-sync
