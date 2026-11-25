@@ -32,7 +32,7 @@ export interface CalendarEvent {
   user_id?: string;
   externalId?: string;
   external_id?: string;
-  source?: 'internal' | 'google_calendar' | 'todoist';
+  source?: 'internal' | 'device_calendar' | 'google_calendar' | 'todoist';
   title: string;
   description?: string;
   startTime: string; // ISO 8601 string: 2026-10-31T09:00:00

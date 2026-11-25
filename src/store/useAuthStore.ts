@@ -8,8 +8,6 @@ import {
   supabase,
   isSupabaseConfigured,
   getAuthRedirectUri,
-  saveGoogleProviderTokens,
-  clearGoogleProviderTokens,
 } from '../api/supabaseClient';
 import { storage, STORAGE_KEYS } from '../utils/storage';
 import { getDeviceTimezone } from '../utils/timezone';
@@ -111,14 +109,6 @@ const syncSessionToStorage = async (session: Session | null) => {
       storage.set(STORAGE_KEYS.userId, session.user.id),
       storage.remove('isGuest'),
     ]);
-
-    const anySession = session as any;
-    if (anySession.provider_token || anySession.provider_refresh_token) {
-      await saveGoogleProviderTokens({
-        providerToken: anySession.provider_token,
-        providerRefreshToken: anySession.provider_refresh_token,
-      });
-    }
   } else {
     await storage.remove(STORAGE_KEYS.userId);
   }
@@ -539,7 +529,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           });
         } else if (event === 'SIGNED_OUT') {
           await syncSessionToStorage(null);
-          await clearGoogleProviderTokens();
           set({
             status: 'authenticated',
             session: null,
@@ -748,11 +737,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         options: {
           redirectTo: redirectUrl,
           skipBrowserRedirect: true,
-          scopes: 'https://www.googleapis.com/auth/calendar.readonly',
-          queryParams: {
-            access_type: 'offline',
-            prompt: 'consent',
-          },
         },
       });
 
@@ -822,7 +806,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         storage.remove(STORAGE_KEYS.tasksAtom),
         storage.remove(STORAGE_KEYS.pendingTaskMutations),
         storage.remove(GUEST_CALENDAR_STORAGE_KEY),
-        clearGoogleProviderTokens(),
       ]);
 
       if (isSupabaseConfigured()) {

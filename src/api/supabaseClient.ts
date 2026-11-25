@@ -60,60 +60,6 @@ export const ExpoSecureStoreAdapter = createStorageAdapter({
   asyncStorage: AsyncStorage,
 });
 
-const GCAL_PROVIDER_TOKEN_KEY = 'cadence_gcal_provider_token';
-const GCAL_PROVIDER_REFRESH_KEY = 'cadence_gcal_provider_refresh_token';
-const GCAL_PROVIDER_EXPIRY_KEY = 'cadence_gcal_provider_expires_at';
-
-export async function saveGoogleProviderTokens(params: {
-  providerToken?: string | null;
-  providerRefreshToken?: string | null;
-  expiresInSeconds?: number;
-}): Promise<void> {
-  try {
-    if (params.providerToken) {
-      await SecureStore.setItemAsync(GCAL_PROVIDER_TOKEN_KEY, params.providerToken);
-      const expiryMs = Date.now() + ((params.expiresInSeconds ?? 3500) * 1000);
-      await SecureStore.setItemAsync(GCAL_PROVIDER_EXPIRY_KEY, String(expiryMs));
-    }
-    if (params.providerRefreshToken) {
-      await SecureStore.setItemAsync(GCAL_PROVIDER_REFRESH_KEY, params.providerRefreshToken);
-    }
-  } catch (err) {
-    if (typeof __DEV__ !== 'undefined' && __DEV__) {
-      console.warn('[Auth] Failed storing Google provider tokens in SecureStore:', err);
-    }
-  }
-}
-
-export async function getGoogleProviderTokens(): Promise<{
-  providerToken: string | null;
-  providerRefreshToken: string | null;
-  expiresAtMs: number | null;
-}> {
-  try {
-    const [providerToken, providerRefreshToken, expiryStr] = await Promise.all([
-      SecureStore.getItemAsync(GCAL_PROVIDER_TOKEN_KEY),
-      SecureStore.getItemAsync(GCAL_PROVIDER_REFRESH_KEY),
-      SecureStore.getItemAsync(GCAL_PROVIDER_EXPIRY_KEY),
-    ]);
-    return {
-      providerToken,
-      providerRefreshToken,
-      expiresAtMs: expiryStr ? Number(expiryStr) : null,
-    };
-  } catch {
-    return { providerToken: null, providerRefreshToken: null, expiresAtMs: null };
-  }
-}
-
-export async function clearGoogleProviderTokens(): Promise<void> {
-  await Promise.all([
-    SecureStore.deleteItemAsync(GCAL_PROVIDER_TOKEN_KEY).catch(() => {}),
-    SecureStore.deleteItemAsync(GCAL_PROVIDER_REFRESH_KEY).catch(() => {}),
-    SecureStore.deleteItemAsync(GCAL_PROVIDER_EXPIRY_KEY).catch(() => {}),
-  ]);
-}
-
 /**
  * Automatically generates exp://... in Expo Go and mylifestack://... in standalone builds
  */

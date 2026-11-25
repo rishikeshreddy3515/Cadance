@@ -21,8 +21,9 @@ import {
 import { useAuthStore } from './src/store/useAuthStore';
 import { useSystemStore } from './src/store/useSystemStore';
 import { useEnergyStore } from './src/store/useEnergyStore';
-import { useTaskStore } from './src/store/useTaskStore';
+import { useTaskStore, registerTaskLifecycleHooks } from './src/store/useTaskStore';
 import { useCalendarStore } from './src/store/useCalendarStore';
+import { deviceCalendarService } from './src/services/deviceCalendar';
 import { useTheme } from './src/theme/useTheme';
 import { STORAGE_KEYS, storage } from './src/utils/storage';
 import { NavTab } from './src/navigation/CadenceTabBar';
@@ -155,6 +156,21 @@ export default function App() {
 
     const bootApp = async () => {
       try {
+        registerTaskLifecycleHooks({
+          onTaskSaved: async (savedTask) => {
+            const syncRes = await deviceCalendarService.upsertTaskEvent(savedTask);
+            if (syncRes.changed) {
+              await useTaskStore.getState().updateTask(savedTask.id, {
+                calendarEventId: syncRes.calendarEventId ?? undefined,
+                calendar_event_id: syncRes.calendarEventId ?? undefined,
+              });
+            }
+          },
+          onTaskDeleted: async (deletedTask) => {
+            await deviceCalendarService.deleteEventById(deletedTask.calendarEventId);
+          },
+        });
+
         // Initialize auth session FIRST to avoid guest/authenticated data races
         unsubscribe = await initializeAuth();
 

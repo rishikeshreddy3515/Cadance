@@ -7,13 +7,19 @@ import {
   getLocalDateString,
   utcIsoToLocalParts,
 } from '../utils/timezone';
-import type { GoogleCalendarSyncStatus } from '../services/googleCalendar';
+import type { DeviceCalendarSyncStatus } from '../services/deviceCalendar';
 
 export const getTodayDateString = (): string => {
   return getLocalDateString(new Date(), getDeviceTimezone());
 };
 
-const DEFAULT_VISIBLE_CALENDARS = ['cal-work', 'cal-google-primary', 'cal-energy', 'cal-personal'];
+const DEFAULT_VISIBLE_CALENDARS = [
+  'cal-work',
+  'cal-device-primary',
+  'cal-google-primary',
+  'cal-energy',
+  'cal-personal',
+];
 
 export interface CalendarState {
   visibleCalendarIdsAtom: string[];
@@ -24,7 +30,7 @@ export interface CalendarState {
   events: CalendarEvent[];
   allDayEvents: CalendarEvent[];
   lastSyncTimestamp: number | null;
-  lastSyncStatus: GoogleCalendarSyncStatus | null;
+  lastSyncStatus: DeviceCalendarSyncStatus | null;
   lastSyncError: string | null;
   isLoading: boolean;
   isHydrated: boolean;

@@ -188,6 +188,8 @@ function mapDbTaskRow(t: any): Task {
     is_completed: Boolean(t.is_completed),
     completedAt: t.completed_at || undefined,
     scheduledEventId: t.scheduled_event_id || undefined,
+    calendarEventId: t.calendar_event_id || undefined,
+    calendar_event_id: t.calendar_event_id || undefined,
     scheduledStartTime: t.scheduled_start || t.scheduled_start_time || undefined,
     scheduledEndTime: t.scheduled_end || t.scheduled_end_time || undefined,
     scheduled_start: t.scheduled_start || t.scheduled_start_time || undefined,
@@ -338,6 +340,7 @@ export const taskService = {
           due_date: newTask.dueDate || null,
           scheduled_start: newTask.scheduledStartTime || null,
           scheduled_end: newTask.scheduledEndTime || null,
+          calendar_event_id: task.calendarEventId || null,
           source: newTask.source || 'manual',
         },
       ]);

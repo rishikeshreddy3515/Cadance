@@ -260,8 +260,14 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
               Device Integrations
             </Text>
             <Text style={[styles.cardSubtitle, { color: theme.secondaryText, fontFamily: FONTS.urbanistRegular }]}>
-              Health Connect: {statusSummary?.health.available ? 'Supported' : 'Dev build required'} · Google Calendar:{' '}
-              {statusSummary?.gcal.status === 'connected' ? 'Connected' : 'Not signed in'}
+              Health Connect: {statusSummary?.health.available ? 'Supported' : 'Dev build required'} · Calendar:{' '}
+              {statusSummary?.gcal.status === 'connected'
+                ? statusSummary.gcal.calendarTitle || 'Connected'
+                : statusSummary?.gcal.status === 'blocked'
+                  ? 'Blocked in Settings'
+                  : statusSummary?.gcal.status === 'denied'
+                    ? 'Permission Denied'
+                    : 'Not Connected'}
             </Text>
 
             {syncMessage && (

@@ -22,7 +22,7 @@ import { useEnergyStore } from '../store/useEnergyStore';
 import { useTaskStore } from '../store/useTaskStore';
 import { useCalendarStore } from '../store/useCalendarStore';
 import { syncService, IntegrationStatusSummary } from '../services/syncService';
-import { classifyEventCategory } from '../services/googleCalendar';
+import { classifyEventCategory } from '../utils/deviceCalendarMapper';
 import { calculateCircadianPhases } from '../engine/circadianEngine';
 import { getDeviceTimezone, getLocalTimeParts, utcIsoToLocalParts } from '../utils/timezone';
 import { TaskDetailModal } from '../components/tasks/TaskDetailModal';

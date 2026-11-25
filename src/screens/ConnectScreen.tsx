@@ -15,6 +15,11 @@ import { FONTS } from '../theme/typography';
 import { DotMatrixBackground } from '../components/common/DotMatrixBackground';
 import { syncService, ConnectedSourcesConfig } from '../services/syncService';
 import { getHealthConnectStatus } from '../services/healthConnect';
+import {
+  deviceCalendarService,
+  type DeviceCalendarPermissionInfo,
+} from '../services/deviceCalendar';
+import type { DeviceCalendarCandidate } from '../utils/deviceCalendarMapper';
 import { useSystemStore } from '../store/useSystemStore';
 
 interface ConnectionItem {
@@ -38,6 +43,10 @@ export const ConnectScreen: React.FC<ConnectScreenProps> = ({ onComplete }) => {
 
   const [isSyncing, setIsSyncing] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [calPermInfo, setCalPermInfo] = useState<DeviceCalendarPermissionInfo | null>(null);
+  const [deviceCalendars, setDeviceCalendars] = useState<DeviceCalendarCandidate[]>([]);
+  const [selectedCalendarId, setSelectedCalendarId] = useState<string | null>(null);
+  const [writeTasksToCal, setWriteTasksToCal] = useState(false);
   const hcStatus = getHealthConnectStatus();
 
   const [connections, setConnections] = useState<ConnectionItem[]>([
@@ -53,11 +62,11 @@ export const ConnectScreen: React.FC<ConnectScreenProps> = ({ onComplete }) => {
     },
     {
       id: 'gcal',
-      badge: 'G',
-      name: 'Google Calendar',
-      description: 'Read-only schedule sync',
+      badge: 'C',
+      name: 'On-Device Calendar',
+      description: 'Read meetings & sync scheduled tasks',
       enabled: false,
-      availabilityNote: 'Requires Google Sign-In',
+      availabilityNote: 'Uses Android Calendar (auto-synced with Google)',
     },
     {
       id: 'todoist',
@@ -75,15 +84,47 @@ export const ConnectScreen: React.FC<ConnectScreenProps> = ({ onComplete }) => {
     },
   ]);
 
+  const refreshCalendarMetadata = async () => {
+    const perm = await deviceCalendarService.getPermissionState();
+    setCalPermInfo(perm);
+    if (perm.granted) {
+      const { calendars, preferred } = await deviceCalendarService.listDeviceCalendars();
+      setDeviceCalendars(calendars.filter((c) => c.allowsModifications !== false));
+      setSelectedCalendarId(preferred?.id ?? null);
+    }
+    const writeEnabled = await deviceCalendarService.isWriteTasksEnabled();
+    setWriteTasksToCal(writeEnabled);
+  };
+
   useEffect(() => {
-    syncService.getConnectedSources().then((cfg) => {
-      setConnections((prev) =>
-        prev.map((c) => ({
-          ...c,
-          enabled: cfg[c.id as keyof ConnectedSourcesConfig] ?? c.enabled,
-        }))
-      );
-    });
+    let active = true;
+    Promise.all([
+      syncService.getConnectedSources(),
+      deviceCalendarService.getPermissionState(),
+      deviceCalendarService.isWriteTasksEnabled(),
+    ])
+      .then(async ([cfg, perm, writeEnabled]) => {
+        if (!active) return;
+        setConnections((prev) =>
+          prev.map((c) => ({
+            ...c,
+            enabled: cfg[c.id as keyof ConnectedSourcesConfig] ?? c.enabled,
+          }))
+        );
+        setCalPermInfo(perm);
+        setWriteTasksToCal(writeEnabled);
+        if (perm.granted) {
+          const { calendars, preferred } = await deviceCalendarService.listDeviceCalendars();
+          if (!active) return;
+          setDeviceCalendars(calendars.filter((c) => c.allowsModifications !== false));
+          setSelectedCalendarId(preferred?.id ?? null);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+    };
   }, []);
 
   const visibleConnections = connections.filter((c) => {
@@ -93,26 +134,66 @@ export const ConnectScreen: React.FC<ConnectScreenProps> = ({ onComplete }) => {
     return true;
   });
 
-  const toggleConnection = (id: ConnectionItem['id']) => {
-    if (id === 'health' && !hcStatus.available) {
-      setStatusMessage(hcStatus.reason);
-      return;
-    }
-
-    setStatusMessage(null);
+  const persistConnectionState = (id: ConnectionItem['id'], enabled: boolean) => {
     setConnections((prev) => {
-      const updated = prev.map((item) =>
-        item.id === id ? { ...item, enabled: !item.enabled } : item
-      );
+      const updated = prev.map((item) => (item.id === id ? { ...item, enabled } : item));
       const config: ConnectedSourcesConfig = {
         health: updated.find((c) => c.id === 'health')?.enabled ?? false,
         gcal: updated.find((c) => c.id === 'gcal')?.enabled ?? false,
         todoist: updated.find((c) => c.id === 'todoist')?.enabled ?? false,
         glucose: updated.find((c) => c.id === 'glucose')?.enabled ?? false,
       };
-      syncService.setConnectedSources(config);
+      void syncService.setConnectedSources(config);
       return updated;
     });
+  };
+
+  const toggleConnection = async (id: ConnectionItem['id']) => {
+    if (id === 'health' && !hcStatus.available) {
+      setStatusMessage(hcStatus.reason);
+      return;
+    }
+
+    if (id === 'gcal') {
+      const current = connections.find((c) => c.id === 'gcal')?.enabled ?? false;
+      if (!current) {
+        const perm = await deviceCalendarService.requestPermission();
+        setCalPermInfo(perm);
+        if (!perm.granted) {
+          setStatusMessage(perm.message);
+          persistConnectionState('gcal', false);
+          return;
+        }
+        await refreshCalendarMetadata();
+      }
+      setStatusMessage(null);
+      persistConnectionState('gcal', !current);
+      return;
+    }
+
+    setStatusMessage(null);
+    const current = connections.find((c) => c.id === id)?.enabled ?? false;
+    persistConnectionState(id, !current);
+  };
+
+  const handleToggleWriteTasksToCalendar = async () => {
+    const next = !writeTasksToCal;
+    if (next) {
+      const perm = await deviceCalendarService.requestPermission();
+      setCalPermInfo(perm);
+      if (!perm.granted) {
+        setStatusMessage(perm.message);
+        return;
+      }
+      await refreshCalendarMetadata();
+    }
+    await deviceCalendarService.setWriteTasksEnabled(next);
+    setWriteTasksToCal(next);
+  };
+
+  const handleSelectDeviceCalendar = async (calId: string) => {
+    setSelectedCalendarId(calId);
+    await deviceCalendarService.setSelectedCalendarId(calId);
   };
 
   const handleSaveAndSync = async () => {
@@ -252,6 +333,100 @@ export const ConnectScreen: React.FC<ConnectScreenProps> = ({ onComplete }) => {
           <Text style={[styles.privacyNote, { color: theme.secondaryText, fontFamily: FONTS.urbanistRegular }]}>
             Raw wearable HRV and heart rate metrics remain private and are never sent to AI models.
           </Text>
+
+          {calPermInfo?.status === 'blocked' && (
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel="Open device settings to enable calendar permission"
+              style={[
+                styles.card,
+                { backgroundColor: 'rgba(245, 158, 11, 0.14)', borderColor: 'rgba(245, 158, 11, 0.45)', marginTop: 12 },
+              ]}
+              onPress={() => {
+                void deviceCalendarService.openSystemSettings();
+              }}
+              activeOpacity={0.85}
+            >
+              <Text style={[styles.cardTitle, { color: '#FBBF24', fontFamily: FONTS.urbanistSemiBold }]}>
+                Calendar Permission Blocked
+              </Text>
+              <Text style={[styles.cardDescription, { color: theme.text, marginTop: 4 }]}>
+                Tap to open Android Settings and allow Calendar access.
+              </Text>
+            </TouchableOpacity>
+          )}
+
+          {/* Two-way Task-to-Calendar Opt-in & Calendar Selector */}
+          <View
+            style={[
+              styles.card,
+              { backgroundColor: theme.primarySurface, borderColor: theme.border, marginTop: 16 },
+            ]}
+          >
+            <TouchableOpacity
+              accessibilityRole="switch"
+              accessibilityLabel="Add my Cadence tasks to my calendar"
+              style={styles.cardInner}
+              activeOpacity={0.85}
+              onPress={handleToggleWriteTasksToCalendar}
+            >
+              <View style={styles.cardInfo}>
+                <Text style={[styles.cardTitle, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
+                  Add my Cadence tasks to my calendar
+                </Text>
+                <Text style={[styles.cardDescription, { color: theme.secondaryText, fontFamily: FONTS.urbanistRegular }]}>
+                  Automatically sync scheduled & edited tasks to your chosen calendar without re-importing them as busy blocks.
+                </Text>
+              </View>
+              <View
+                style={[
+                  styles.switchPill,
+                  {
+                    backgroundColor: writeTasksToCal
+                      ? theme.primaryOlive
+                      : isDark
+                        ? '#2F2F33'
+                        : '#DDD8CE',
+                  },
+                ]}
+              >
+                <View style={[styles.switchKnob, { left: writeTasksToCal ? 22 : 3 }]} />
+              </View>
+            </TouchableOpacity>
+
+            {deviceCalendars.length > 1 && (
+              <View style={{ marginTop: 14, paddingTop: 12, borderTopWidth: 1, borderTopColor: theme.border }}>
+                <Text style={[styles.availNote, { color: theme.secondaryText, marginBottom: 8 }]}>
+                  Target writable calendar ({deviceCalendars.length} found):
+                </Text>
+                {deviceCalendars.map((cal) => {
+                  const isChosen = selectedCalendarId === cal.id;
+                  return (
+                    <TouchableOpacity
+                      key={cal.id}
+                      onPress={() => {
+                        void handleSelectDeviceCalendar(cal.id);
+                      }}
+                      style={{
+                        paddingVertical: 8,
+                        paddingHorizontal: 10,
+                        borderRadius: 10,
+                        marginBottom: 6,
+                        backgroundColor: isChosen ? theme.secondarySurface : 'transparent',
+                        borderWidth: 1,
+                        borderColor: isChosen ? theme.primaryOlive : theme.border,
+                      }}
+                    >
+                      <Text style={{ color: theme.text, fontSize: 13, fontFamily: FONTS.urbanistSemiBold }}>
+                        {isChosen ? '✓ ' : ''}
+                        {cal.title} {cal.isPrimary ? '(Primary)' : ''}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            )}
+          </View>
         </ScrollView>
 
         <View style={styles.bottomBar}>

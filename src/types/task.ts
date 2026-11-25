@@ -38,6 +38,8 @@ export interface Task {
   completed_at?: string;
   scheduledEventId?: string; // Links to calendar_events table
   scheduled_event_id?: string;
+  calendarEventId?: string; // Native OS calendar event ID (expo-calendar two-way sync)
+  calendar_event_id?: string;
   scheduledStartTime?: string; // ISO string when scheduled to timeline
   scheduledEndTime?: string; // ISO string
   scheduled_start?: string;

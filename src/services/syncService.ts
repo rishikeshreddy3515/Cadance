@@ -1,10 +1,12 @@
 import { storage } from '../utils/storage';
 import { healthConnectService, isHealthConnectAvailable, getHealthConnectStatus } from './healthConnect';
-import { googleCalendarService, type GoogleCalendarSyncStatus } from './googleCalendar';
+import {
+  deviceCalendarService,
+  type DeviceCalendarSyncStatus,
+} from './deviceCalendar';
 import { useAuthStore } from '../store/useAuthStore';
 import { useCalendarStore } from '../store/useCalendarStore';
 import { DailyBiometrics } from '../types/energy';
-import { getGoogleProviderTokens } from '../api/supabaseClient';
 
 export const CONNECTED_SOURCES_KEY = 'cadence_connected_sources';
 
@@ -15,9 +17,6 @@ export interface ConnectedSourcesConfig {
   glucose: boolean;
 }
 
-/**
- * Defaults honestly to false until the user connects or toggles an available source.
- */
 export const DEFAULT_CONNECTED_SOURCES: ConnectedSourcesConfig = {
   health: false,
   gcal: false,
@@ -33,7 +32,8 @@ export interface IntegrationStatusSummary {
   };
   gcal: {
     enabled: boolean;
-    status: GoogleCalendarSyncStatus;
+    status: DeviceCalendarSyncStatus;
+    calendarTitle?: string;
     error?: string;
   };
 }
@@ -62,17 +62,32 @@ export const syncService = {
   },
 
   async getIntegrationStatus(): Promise<IntegrationStatusSummary> {
-    const [config, hcStatus, gcalTokens] = await Promise.all([
+    const [config, hcStatus, calPerm] = await Promise.all([
       this.getConnectedSources(),
       Promise.resolve(getHealthConnectStatus()),
-      getGoogleProviderTokens(),
+      deviceCalendarService.getPermissionState(),
     ]);
 
-    const authState = useAuthStore.getState();
-    const isGuest = authState.profile?.isGuest ?? true;
-    const hasProviderToken = Boolean(
-      (authState.session as any)?.provider_token || gcalTokens.providerToken || gcalTokens.providerRefreshToken
-    );
+    let calStatus: DeviceCalendarSyncStatus = 'disconnected';
+    let calendarTitle: string | undefined;
+    let errorMsg: string | undefined = calPerm.granted ? undefined : calPerm.message;
+
+    if (calPerm.status === 'unavailable') {
+      calStatus = 'unavailable';
+    } else if (calPerm.status === 'blocked') {
+      calStatus = 'blocked';
+    } else if (calPerm.status === 'denied') {
+      calStatus = 'denied';
+    } else if (calPerm.granted) {
+      const { preferred } = await deviceCalendarService.listDeviceCalendars();
+      if (!preferred) {
+        calStatus = 'no_calendar';
+        errorMsg = 'No writable calendar found on device.';
+      } else {
+        calStatus = 'connected';
+        calendarTitle = preferred.title;
+      }
+    }
 
     return {
       health: {
@@ -82,27 +97,28 @@ export const syncService = {
       },
       gcal: {
         enabled: config.gcal,
-        status: isGuest || !hasProviderToken ? 'disconnected' : 'connected',
+        status: calStatus,
+        calendarTitle,
+        error: errorMsg,
       },
     };
   },
 
   /**
-   * Executes synchronization across enabled & supported integrations without fabricating failures as successes.
+   * Executes synchronization across enabled & supported device sources without fabricating results.
    */
   async syncAll(): Promise<{
     biometrics?: DailyBiometrics;
     eventsCount: number;
     syncedTodosCount: number;
     healthStatus: string;
-    gcalStatus: GoogleCalendarSyncStatus;
+    gcalStatus: DeviceCalendarSyncStatus;
     gcalError?: string;
   }> {
     const config = await this.getConnectedSources();
     const authState = useAuthStore.getState();
     const isGuest = authState.profile?.isGuest ?? true;
     const userId = isGuest ? undefined : authState.user?.id;
-    const providerToken = (authState.session as any)?.provider_token;
 
     let biometrics: DailyBiometrics | undefined;
     let healthStatus = isHealthConnectAvailable()
@@ -119,20 +135,20 @@ export const syncService = {
     }
 
     let eventsCount = 0;
-    let gcalStatus: GoogleCalendarSyncStatus = 'disconnected';
+    let gcalStatus: DeviceCalendarSyncStatus = 'disconnected';
     let gcalError: string | undefined;
 
     if (config.gcal) {
-      const gcalRes = await googleCalendarService.syncCalendarEvents(providerToken, userId);
-      if (gcalRes.events.length > 0) {
+      const calRes = await deviceCalendarService.syncVisibleWindow({ userId });
+      if (calRes.events.length > 0) {
         const calendarStore = useCalendarStore.getState();
-        for (const ev of gcalRes.events) {
+        for (const ev of calRes.events) {
           calendarStore.addEvent(ev);
         }
       }
-      eventsCount = gcalRes.events.length;
-      gcalStatus = gcalRes.status;
-      gcalError = gcalRes.error;
+      eventsCount = calRes.events.length;
+      gcalStatus = calRes.status;
+      gcalError = calRes.error;
     }
 
     return {

@@ -3,7 +3,10 @@ import { storage, STORAGE_KEYS } from '../utils/storage';
 import { Calendar, CalendarEvent, FetchEventsParams } from '../types/calendar';
 import { getDeviceTimezone, getLocalDayUtcBounds } from '../utils/timezone';
 import { normalizeTimestampForDb } from '../utils/taskDbMapper';
-import { googleCalendarService, type GoogleCalendarSyncStatus } from '../services/googleCalendar';
+import {
+  deviceCalendarService,
+  type DeviceCalendarSyncStatus,
+} from '../services/deviceCalendar';
 
 export const DEFAULT_CALENDARS: Calendar[] = [
   {
@@ -15,8 +18,8 @@ export const DEFAULT_CALENDARS: Calendar[] = [
     isVisible: true,
   },
   {
-    id: 'cal-google-primary',
-    name: 'Google Calendar',
+    id: 'cal-device-primary',
+    name: 'Device & Google Calendar',
     color: '#38BDF8',
     isPrimary: false,
     source: 'google',
@@ -256,16 +259,16 @@ export const calendarService = {
   async syncGoogleCalendar(): Promise<{
     timestamp: number;
     success: boolean;
-    status: GoogleCalendarSyncStatus;
+    status: DeviceCalendarSyncStatus;
     error?: string;
     eventsCount: number;
     events: CalendarEvent[];
   }> {
     const syncTimestamp = Date.now();
-    const res = await googleCalendarService.syncCalendarEvents();
+    const res = await deviceCalendarService.syncVisibleWindow();
     const success = res.status === 'connected';
     if (success) {
-      await storage.set(STORAGE_KEYS.lastSyncTimestamp_google, syncTimestamp);
+      await storage.set(STORAGE_KEYS.lastSyncTimestamp_calendar, syncTimestamp);
     }
     return {
       timestamp: syncTimestamp,

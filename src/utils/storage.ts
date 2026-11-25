@@ -19,12 +19,15 @@ export const STORAGE_KEYS = {
   // Calendar State Atoms (ARCHITECTURE.md Section 5.1)
   visibleCalendarIdsAtom: 'visibleCalendarIdsAtom',
   selectedDateAtom: 'selectedDateAtom',
+  selectedDeviceCalendarIdAtom: 'selectedDeviceCalendarIdAtom',
+  writeTasksToCalendarAtom: 'writeTasksToCalendarAtom',
 
   // Energy & Circadian Atoms (ARCHITECTURE.md Section 4.1 & 5.1)
   activeRoutineAtom: 'activeRoutineAtom',
   selectedEnergyBoostOptionsAtom: 'selectedEnergyBoostOptionsAtom',
 
   // Synchronization Telemetry
+  lastSyncTimestamp_calendar: 'lastSyncTimestamp_calendar',
   lastSyncTimestamp_google: 'lastSyncTimestamp_google',
   lastSyncTimestamp_outlook: 'lastSyncTimestamp_outlook',
   pendingTaskMutations: 'pendingTaskMutations',

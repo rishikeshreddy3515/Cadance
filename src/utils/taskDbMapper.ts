@@ -76,6 +76,9 @@ export function buildTaskDbUpdatePayload(
   } else if (updates.scheduledEventId !== undefined) {
     dbPayload.scheduled_event_id = updates.scheduledEventId;
   }
+  if ('calendarEventId' in updates || 'calendar_event_id' in updates) {
+    dbPayload.calendar_event_id = updates.calendarEventId ?? updates.calendar_event_id ?? null;
+  }
   if (updates.isCompleted !== undefined || updates.is_completed !== undefined) {
     const comp = updates.isCompleted ?? updates.is_completed;
     dbPayload.is_completed = comp;
