@@ -11,13 +11,13 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@next/mdx": "15.1.4",
+    "@next/mdx": "15.5.29",
     "@supabase/supabase-js": "^2.47.10",
     "@types/mdx": "^2.0.14",
     "clsx": "^2.1.1",
     "framer-motion": "^11.16.1",
     "lucide-react": "^0.469.0",
-    "next": "15.1.4",
+    "next": "15.5.29",
     "react": "19.0.0",
     "react-dom": "19.0.0",
     "tailwind-merge": "^2.6.0",
@@ -32,11 +32,12 @@
     "@types/react-dom": "^19.0.3",
     "autoprefixer": "^10.4.20",
     "eslint": "^9.18.0",
-    "eslint-config-next": "15.1.4",
+    "eslint-config-next": "15.5.29",
     "postcss": "^8.4.49",
     "puppeteer-core": "^25.16.0",
     "tailwindcss": "^3.4.17",
     "typescript": "^5.7.3",
-    "vitest": "^2.1.8"
+    "vite": "^8.3.8",
+    "vitest": "^5.1.1"
   }
 }
