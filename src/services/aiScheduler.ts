@@ -1,6 +1,25 @@
 import type { CadenceActivity } from '../theme/colors.ts';
-import type { RoutineModel } from '../types/energy.ts';
-import { calculateCircadianPhases } from '../utils/circadianMath.ts';
+import type { RoutineModel, DailyBiometrics, BoostOption } from '../types/energy.ts';
+import {
+  AskOutputSchema,
+  BestSlotOutputSchema,
+  ReplanOutputSchema,
+  RequestPayloadSchema,
+  type AiErrorCode,
+} from '../utils/aiSchemas.ts';
+import {
+  calculateCircadianPhases,
+  findBestSlot,
+  computeDeterministicReplan,
+} from '../engine/circadianEngine.ts';
+import {
+  addMinutesToTime,
+  getDeviceTimezone,
+  getLocalDateString,
+  getLocalTimeParts,
+} from '../utils/timezone.ts';
+
+export type { AiErrorCode };
 
 let supabaseModule: any = null;
 async function getSupabase() {
@@ -19,11 +38,17 @@ export interface BestSlotParams {
   category: CadenceActivity;
   durationMinutes: number;
   currentDate?: string;
+  nowMinutes?: number;
+  timeZone?: string;
   routine: RoutineModel;
+  biometrics?: DailyBiometrics | null;
+  boosts?: BoostOption[];
   existingTasks?: {
     title: string;
     startTime?: string;
     endTime?: string;
+    durationMinutes?: number;
+    isCompleted?: boolean;
     category?: string;
   }[];
 }
@@ -32,13 +57,18 @@ export interface BestSlotResult {
   suggested_start_time: string; // e.g. "09:10"
   suggested_end_time?: string;
   reason: string;               // e.g. "inside peak"
+  source?: 'ai' | 'offline';
 }
 
 export interface ReplanParams {
-  triggerReason: string; // e.g. "Design review ran 30 min over"
-  overdueMinutes: number; // e.g. 30
+  triggerReason: string;
+  overdueMinutes: number;
   currentDate?: string;
+  nowMinutes?: number;
+  timeZone?: string;
   routine: RoutineModel;
+  biometrics?: DailyBiometrics | null;
+  boosts?: BoostOption[];
   remainingSchedule: {
     id?: string;
     title: string;
@@ -48,6 +78,13 @@ export interface ReplanParams {
     durationMinutes?: number;
     priority?: string;
     isCompleted?: boolean;
+  }[];
+  lockedEvents?: {
+    id?: string;
+    title?: string;
+    startTime?: string;
+    endTime?: string;
+    durationMinutes?: number;
   }[];
 }
 
@@ -64,6 +101,7 @@ export interface ReplanSuggestedChange {
 export interface AiCommandResult {
   actionType: 'CREATE_TASK' | 'RESCHEDULE_TASK' | 'REPLAN' | 'GENERAL_ADVICE';
   message: string;
+  source?: 'ai' | 'offline';
   createTaskData?: {
     title: string;
     durationMinutes: number;
@@ -82,21 +120,14 @@ export interface ReplanResult {
   headline: string;
   overdueText: string;
   suggested_changes: ReplanSuggestedChange[];
+  source?: 'ai' | 'offline';
 }
 
-export function addMinutesToTime(time: string, mins: number): string {
-  const [hStr, mStr] = time.split(':');
-  const h = parseInt(hStr || '0', 10);
-  const m = parseInt(mStr || '0', 10);
-  const total = h * 60 + m + mins;
-  const newH = Math.floor((total % 1440) / 60);
-  const newM = total % 60;
-  return `${newH.toString().padStart(2, '0')}:${newM.toString().padStart(2, '0')}`;
-}
+export { addMinutesToTime };
 
 /**
  * Data Minimization: Extracts only derived circadian boundaries.
- * Raw biometric data (HRV ms, resting heart rate, sleep duration) is NEVER sent.
+ * Raw biometric data (HRV ms, resting heart rate, sleep duration) is NEVER sent to AI.
  */
 export function minimizeRoutineContext(routine: RoutineModel) {
   const phases = calculateCircadianPhases(routine);
@@ -135,88 +166,153 @@ export function minimizeTaskSlots(
   }));
 }
 
+export interface EdgeInvokeResult<T> {
+  data: T | null;
+  errorCode?: AiErrorCode | 'INVALID_REQUEST';
+  notice?: string;
+}
+
+function classifyEdgeFailure(error: any, payloadData: any): {
+  code: AiErrorCode | 'INVALID_REQUEST';
+  retryable: boolean;
+  notice: string;
+} {
+  const status = Number(error?.context?.status || error?.status || payloadData?.status || 0);
+  const bodyCode = String(payloadData?.code || '');
+  const msg = String(payloadData?.error || error?.message || '').toLowerCase();
+
+  if (status === 429 || bodyCode === 'RATE_LIMIT_EXCEEDED' || bodyCode === 'API_QUOTA_EXCEEDED' || msg.includes('daily ai') || msg.includes('quota')) {
+    return {
+      code: bodyCode === 'API_QUOTA_EXCEEDED' ? 'API_QUOTA_EXCEEDED' : 'RATE_LIMIT_EXCEEDED',
+      retryable: false,
+      notice: 'Daily Cadence AI quota reached · Using offline schedule',
+    };
+  }
+  if (status === 401 || bodyCode === 'UNAUTHORIZED') {
+    return { code: 'UNAUTHORIZED', retryable: false, notice: 'Using offline schedule' };
+  }
+  if (status === 400 || bodyCode === 'INVALID_REQUEST') {
+    return { code: 'INVALID_REQUEST', retryable: false, notice: 'Using offline schedule' };
+  }
+  if (msg.includes('timeout') || status === 504) {
+    return { code: 'TIMEOUT', retryable: true, notice: 'Cadence AI timed out · Using offline schedule' };
+  }
+  if (bodyCode === 'INVALID_RESPONSE') {
+    return { code: 'INVALID_RESPONSE', retryable: false, notice: 'Using offline schedule' };
+  }
+  if (bodyCode === 'MODEL_UNAVAILABLE' || status === 503) {
+    return { code: 'MODEL_UNAVAILABLE', retryable: true, notice: 'Cadence AI unavailable · Using offline schedule' };
+  }
+  return { code: 'NETWORK_FAILURE', retryable: true, notice: 'Cadence AI unreachable · Using offline schedule' };
+}
+
 /**
- * Invokes the secure Supabase Edge Function 'ai-schedule' with timeout and exponential backoff retry.
- * Returns null on unauthenticated, timeout, rate limit, or failure (triggering instant local fallback).
+ * Invokes the secure Supabase Edge Function 'ai-schedule' with timeout and single backoff retry.
+ * Validates outbound payload and distinguishes 401/429 (non-retryable) from transient network errors.
  */
-export async function invokeAiScheduleEdgeFunction<T>(
+export async function invokeAiScheduleEdgeFunctionDetailed<T>(
   payload: Record<string, any>,
   maxRetries = 1,
-  timeoutMs = 15000,
+  timeoutMs = 12000,
   injectedClient?: any
-): Promise<T | null> {
-  const mod = injectedClient ? { supabase: injectedClient, isSupabaseConfigured: () => true } : await getSupabase();
+): Promise<EdgeInvokeResult<T>> {
+  const requestCheck = RequestPayloadSchema.safeParse(payload);
+  if (!requestCheck.success) {
+    return { data: null, errorCode: 'INVALID_REQUEST', notice: 'Using offline schedule' };
+  }
+
+  const mod = injectedClient
+    ? { supabase: injectedClient, isSupabaseConfigured: () => true }
+    : await getSupabase();
   if (!mod || !mod.isSupabaseConfigured || !mod.isSupabaseConfigured()) {
-    return null;
+    return { data: null, errorCode: 'UNAUTHORIZED', notice: 'Using offline schedule' };
   }
   const { supabase } = mod;
 
-  // Ensure active authenticated session exists (guests bypass to local fallback)
+  // Ensure active non-guest session exists (guests bypass directly to deterministic engine)
   try {
-    const { data: { session } } = await supabase.auth.getSession();
-    if (!session?.access_token || session.user?.id === 'guest-user-12345' || (session.user as any)?.is_anonymous) {
-      return null;
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    if (
+      !session?.access_token ||
+      session.user?.id === 'guest-user-12345' ||
+      (session.user as any)?.is_anonymous
+    ) {
+      return { data: null, errorCode: 'UNAUTHORIZED', notice: 'Using offline schedule' };
     }
   } catch {
-    return null;
+    return { data: null, errorCode: 'UNAUTHORIZED', notice: 'Using offline schedule' };
   }
+
+  let lastCode: AiErrorCode | 'INVALID_REQUEST' = 'NETWORK_FAILURE';
+  let lastNotice = 'Using offline schedule';
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {
-      // Timeout promise
       let timer: any;
       const timeoutPromise = new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new Error('AI_FUNCTION_TIMEOUT')), timeoutMs);
       });
 
       const invokePromise = supabase.functions.invoke('ai-schedule', {
-        body: payload,
+        body: requestCheck.data,
       });
 
       const res = await Promise.race([invokePromise, timeoutPromise]);
       clearTimeout(timer);
 
-      if (res.error) {
+      if (res.error || res.data?.success === false) {
+        const failure = classifyEdgeFailure(res.error, res.data);
+        lastCode = failure.code;
+        lastNotice = failure.notice;
         if (typeof __DEV__ !== 'undefined' && __DEV__) {
-          console.warn(`[aiScheduler] Edge function error (attempt ${attempt + 1}):`, res.error);
+          console.warn(`[aiScheduler] Edge function ${failure.code} (attempt ${attempt + 1})`);
         }
-        if (attempt < maxRetries) {
+        if (failure.retryable && attempt < maxRetries) {
           await new Promise((resolve) => setTimeout(resolve, 1000 * Math.pow(2, attempt)));
           continue;
         }
-        return null;
+        return { data: null, errorCode: lastCode, notice: lastNotice };
       }
 
       const responseData = res.data;
       if (responseData?.success && responseData?.data) {
-        return responseData.data as T;
+        return { data: responseData.data as T };
       }
 
-      return null;
+      return { data: null, errorCode: 'INVALID_RESPONSE', notice: 'Using offline schedule' };
     } catch (err: any) {
+      const failure = classifyEdgeFailure(err, null);
+      lastCode = failure.code;
+      lastNotice = failure.notice;
       if (typeof __DEV__ !== 'undefined' && __DEV__) {
-        console.warn(`[aiScheduler] Invocation exception (attempt ${attempt + 1}):`, err?.message || err);
+        console.warn(`[aiScheduler] Invocation ${failure.code} (attempt ${attempt + 1})`);
       }
-      if (attempt < maxRetries) {
+      if (failure.retryable && attempt < maxRetries) {
         await new Promise((resolve) => setTimeout(resolve, 1000 * Math.pow(2, attempt)));
         continue;
       }
-      return null;
+      return { data: null, errorCode: lastCode, notice: lastNotice };
     }
   }
 
-  return null;
+  return { data: null, errorCode: lastCode, notice: lastNotice };
 }
 
-/**
- * Fallback Chronobiology slot calculator when offline, unauthenticated, or API limit reached
- */
+export async function invokeAiScheduleEdgeFunction<T>(
+  payload: Record<string, any>,
+  maxRetries = 1,
+  timeoutMs = 12000,
+  injectedClient?: any
+): Promise<T | null> {
+  const res = await invokeAiScheduleEdgeFunctionDetailed<T>(payload, maxRetries, timeoutMs, injectedClient);
+  return res.data;
+}
+
 export type AiNoticeListener = (message: string) => void;
 let aiNoticeListeners: AiNoticeListener[] = [];
 
-/**
- * Register a non-blocking listener for AI offline/fallback status notices.
- */
 export function subscribeAiNotice(listener: AiNoticeListener): () => void {
   aiNoticeListeners.push(listener);
   return () => {
@@ -233,131 +329,132 @@ export function emitAiNotice(message: string): void {
 }
 
 /**
- * Fallback Best Slot calculator when offline, unauthenticated, or API limit reached.
- * Uses strict circadian phase anchors.
+ * Deterministic Local Best Slot engine backed by unified circadianEngine.
  */
-export function computeLocalBestSlot(params: BestSlotParams): BestSlotResult {
-  const { category, durationMinutes, routine } = params;
-  const phases = calculateCircadianPhases(routine);
-  const morningPeakStart = phases.morningPeakFocus.start || '09:00';
-  const slumpStart = phases.postprandialDip.start || '13:30';
-  const secondWind = routine.secondWindStart || phases.afternoonPeak.start || '16:00';
+export function computeLocalBestSlot(
+  params: BestSlotParams,
+  noticeMessage = 'Using offline schedule'
+): BestSlotResult {
+  const timeZone = params.timeZone || getDeviceTimezone();
+  const currentDate = params.currentDate || getLocalDateString(new Date(), timeZone);
+  const nowMinutes = params.nowMinutes ?? 0;
 
-  emitAiNotice('Using offline schedule');
+  emitAiNotice(noticeMessage);
 
-  switch (category) {
-    case 'deep_work':
-    case 'learning':
-      return {
-        suggested_start_time: morningPeakStart,
-        suggested_end_time: addMinutesToTime(morningPeakStart, durationMinutes),
-        reason: 'inside peak • Offline schedule',
-      };
-    case 'creative_work':
-      return {
-        suggested_start_time: secondWind,
-        suggested_end_time: addMinutesToTime(secondWind, durationMinutes),
-        reason: 'second-wind peak • Offline schedule',
-      };
-    case 'exercise':
-      return {
-        suggested_start_time: '17:30',
-        suggested_end_time: addMinutesToTime('17:30', durationMinutes),
-        reason: 'peak strength window • Offline schedule',
-      };
-    case 'administration':
-      return {
-        suggested_start_time: slumpStart,
-        suggested_end_time: addMinutesToTime(slumpStart, durationMinutes),
-        reason: 'low energy slump • Offline schedule',
-      };
-    case 'recovery':
-      return {
-        suggested_start_time: '13:00',
-        suggested_end_time: addMinutesToTime('13:00', durationMinutes),
-        reason: 'recovery recharge • Offline schedule',
-      };
-    case 'meals':
-      return {
-        suggested_start_time: '12:30',
-        suggested_end_time: addMinutesToTime('12:30', durationMinutes),
-        reason: 'metabolic window • Offline schedule',
-      };
-    case 'personal':
-    default:
-      return {
-        suggested_start_time: '18:30',
-        suggested_end_time: addMinutesToTime('18:30', durationMinutes),
-        reason: 'evening wrap • Offline schedule',
-      };
-  }
-}
-
-/**
- * Fallback Replan calculator when offline, unauthenticated, or API limit reached
- */
-export function computeLocalReplan(params: ReplanParams): ReplanResult {
-  const overdueMins = params.overdueMinutes || 30;
-  emitAiNotice('Using offline schedule');
+  const suggestion = findBestSlot({
+    taskTitle: params.taskTitle,
+    category: params.category,
+    durationMinutes: params.durationMinutes,
+    currentDate,
+    nowMinutes,
+    routine: params.routine,
+    existingSlots: params.existingTasks,
+    biometrics: params.biometrics,
+    boosts: params.boosts,
+    timeZone,
+  });
 
   return {
-    headline: params.triggerReason || 'Design review ran 30 min over',
-    overdueText: `${overdueMins} min over • Offline schedule`,
-    suggested_changes: [
-      {
-        title: 'Inbox and admin',
-        originalStartTime: '13:30',
-        newStartTime: '14:00',
-        reason: 'Still inside your low-energy window',
-        indicator: 'slump',
-        category: 'administration',
-      },
-      {
-        title: 'Write product spec',
-        originalStartTime: '15:00',
-        newStartTime: '16:30',
-        reason: 'Shifted to second-wind peak',
-        indicator: 'peak',
-        category: 'deep_work',
-      },
-    ],
+    suggested_start_time: suggestion.suggested_start_time,
+    suggested_end_time: suggestion.suggested_end_time,
+    reason: suggestion.reason,
+    source: 'offline',
   };
 }
 
+/**
+ * Deterministic Local Replanner backed by unified circadianEngine (replans real remaining tasks).
+ */
+export function computeLocalReplan(
+  params: ReplanParams,
+  noticeMessage = 'Using offline schedule'
+): ReplanResult {
+  const timeZone = params.timeZone || getDeviceTimezone();
+  const now = new Date();
+  const localParts = getLocalTimeParts(now, timeZone);
+  const currentDate = params.currentDate || localParts.dateStr;
+  const nowMinutes = params.nowMinutes ?? localParts.minutesFromMidnight;
+
+  emitAiNotice(noticeMessage);
+
+  const res = computeDeterministicReplan({
+    triggerReason: params.triggerReason,
+    overdueMinutes: params.overdueMinutes,
+    currentDate,
+    nowMinutes,
+    routine: params.routine,
+    remainingSchedule: params.remainingSchedule,
+    lockedEvents: params.lockedEvents,
+    biometrics: params.biometrics,
+    boosts: params.boosts,
+    timeZone,
+  });
+
+  return {
+    ...res,
+    source: 'offline',
+  };
+}
+
+let actionRequestSeq = {
+  best_slot: 0,
+  replan: 0,
+  ask: 0,
+};
+
 export const aiScheduler = {
   /**
-   * Section 2: Best Slot Generator via Secure Supabase Edge Function
+   * Computes deterministic best slot immediately (0 latency, zero API quota usage).
+   */
+  getDeterministicBestSlot(params: BestSlotParams): BestSlotResult {
+    return computeLocalBestSlot(params);
+  },
+
+  /**
+   * Best Slot Generator via Secure Supabase Edge Function with Zod output verification and deterministic fallback.
    */
   async getBestSlot(params: BestSlotParams): Promise<BestSlotResult> {
+    const seq = ++actionRequestSeq.best_slot;
+    const timeZone = params.timeZone || getDeviceTimezone();
+    const currentDate = params.currentDate || getLocalDateString(new Date(), timeZone);
     const minimizedRoutine = minimizeRoutineContext(params.routine);
     const minimizedSlots = minimizeTaskSlots(params.existingTasks);
 
     const payload = {
       action: 'best_slot',
-      taskTitle: params.taskTitle,
+      taskTitle: (params.taskTitle || 'Focus Task').trim().slice(0, 120) || 'Focus Task',
       category: params.category,
-      durationMinutes: params.durationMinutes,
-      currentDate: params.currentDate || new Date().toISOString().split('T')[0],
+      durationMinutes: Math.max(5, Math.min(480, Math.round(params.durationMinutes || 30))),
+      currentDate,
       derivedRoutine: minimizedRoutine,
       existingSlots: minimizedSlots,
     };
 
-    const edgeResult = await invokeAiScheduleEdgeFunction<BestSlotResult>(payload);
-    if (edgeResult && edgeResult.suggested_start_time) {
-      return edgeResult;
+    const edgeRes = await invokeAiScheduleEdgeFunctionDetailed<BestSlotResult>(payload);
+    if (seq !== actionRequestSeq.best_slot) {
+      return computeLocalBestSlot({ ...params, currentDate, timeZone });
+    }
+    if (edgeRes.data) {
+      const checked = BestSlotOutputSchema.safeParse(edgeRes.data);
+      if (checked.success) {
+        return { ...checked.data, source: 'ai' };
+      }
     }
 
-    return computeLocalBestSlot(params);
+    return computeLocalBestSlot({ ...params, currentDate, timeZone }, edgeRes.notice);
   },
 
   /**
-   * Section 3: Replan Generator via Secure Supabase Edge Function
+   * Replan Generator via Secure Supabase Edge Function with Zod output verification and deterministic conflict-free fallback.
    */
   async getReplan(params: ReplanParams): Promise<ReplanResult> {
+    const seq = ++actionRequestSeq.replan;
+    const timeZone = params.timeZone || getDeviceTimezone();
+    const currentDate = params.currentDate || getLocalDateString(new Date(), timeZone);
     const minimizedRoutine = minimizeRoutineContext(params.routine);
-    const sanitizedSchedule = (params.remainingSchedule || []).map((t) => ({
+    const sanitizedSchedule = (params.remainingSchedule || []).slice(0, 30).map((t) => ({
       id: t.id,
-      title: (t.title || 'Task').substring(0, 100),
+      title: (t.title || 'Task').substring(0, 120),
       category: t.category,
       scheduledStartTime: t.scheduledStartTime,
       scheduledEndTime: t.scheduledEndTime,
@@ -367,105 +464,166 @@ export const aiScheduler = {
 
     const payload = {
       action: 'replan',
-      triggerReason: params.triggerReason,
-      overdueMinutes: params.overdueMinutes,
-      currentDate: params.currentDate || new Date().toISOString().split('T')[0],
+      triggerReason: (params.triggerReason || 'Schedule update').trim().slice(0, 200) || 'Schedule update',
+      overdueMinutes: Math.max(1, Math.min(360, Math.round(params.overdueMinutes || 30))),
+      currentDate,
       derivedRoutine: minimizedRoutine,
       remainingSchedule: sanitizedSchedule,
     };
 
-    const edgeResult = await invokeAiScheduleEdgeFunction<ReplanResult>(payload);
-    if (edgeResult && Array.isArray(edgeResult.suggested_changes) && edgeResult.suggested_changes.length > 0) {
-      return edgeResult;
+    const edgeRes = await invokeAiScheduleEdgeFunctionDetailed<ReplanResult>(payload);
+    if (seq !== actionRequestSeq.replan) {
+      return computeLocalReplan({ ...params, currentDate, timeZone });
+    }
+    if (edgeRes.data) {
+      const checked = ReplanOutputSchema.safeParse(edgeRes.data);
+      if (checked.success && checked.data.suggested_changes.length > 0) {
+        return {
+          ...(checked.data as ReplanResult),
+          source: 'ai',
+        };
+      }
     }
 
-    return computeLocalReplan(params);
+    return computeLocalReplan({ ...params, currentDate, timeZone }, edgeRes.notice);
   },
 
   /**
-   * Phase E: Natural Language Command Assistant via Secure Supabase Edge Function
+   * Natural Language Command Assistant via Secure Supabase Edge Function with Zod output verification.
    */
   async executeNaturalLanguageCommand(
     userPrompt: string,
     context: {
       routine: RoutineModel;
       tasks: any[];
-      readinessScore?: number;
+      readinessScore?: number | null;
     }
   ): Promise<AiCommandResult> {
+    const seq = ++actionRequestSeq.ask;
+    const timeZone = getDeviceTimezone();
+    const localParts = getLocalTimeParts(new Date(), timeZone);
     const minimizedRoutine = minimizeRoutineContext(context.routine);
-    const sanitizedTasks = (context.tasks || []).map((t) => ({
+    const trimmedPrompt = (userPrompt || '').trim().slice(0, 500);
+    const sanitizedTasks = (context.tasks || []).slice(0, 30).map((t) => ({
       id: t.id,
-      title: (t.title || 'Task').substring(0, 100),
+      title: (t.title || 'Task').substring(0, 120),
       time: t.scheduledStartTime,
       category: t.taskCategory,
     }));
 
     const payload = {
       action: 'ask',
-      prompt: userPrompt,
-      userPrompt,
+      prompt: trimmedPrompt,
+      userPrompt: trimmedPrompt,
       derivedRoutine: minimizedRoutine,
       existingTasks: sanitizedTasks,
     };
 
-    const edgeResult = await invokeAiScheduleEdgeFunction<AiCommandResult>(payload);
-    if (edgeResult && edgeResult.actionType && edgeResult.message) {
-      return edgeResult;
+    const edgeRes = await invokeAiScheduleEdgeFunctionDetailed<AiCommandResult>(payload);
+    if (seq === actionRequestSeq.ask && edgeRes.data) {
+      const checked = AskOutputSchema.safeParse(edgeRes.data);
+      if (checked.success) {
+        return {
+          ...(checked.data as AiCommandResult),
+          source: 'ai',
+        };
+      }
     }
 
-    emitAiNotice('Using offline schedule');
+    emitAiNotice(edgeRes.notice || 'Using offline schedule');
 
-    // High-fidelity fallback heuristic for offline/guest/error state
+    const phases = calculateCircadianPhases(context.routine);
     const lower = userPrompt.toLowerCase();
+
+    if (lower.includes('caffeine')) {
+      const cutoff = context.routine.caffeineCutoff || '14:00';
+      return {
+        source: 'offline',
+        actionType: 'GENERAL_ADVICE',
+        message: `Your daily caffeine cutoff is ${cutoff} to protect tonight's deep sleep (${phases.melatoninOnset.start} wind-down).`,
+      };
+    }
+
     if (lower.includes('replan') || lower.includes('overrun') || lower.includes('behind')) {
       return {
+        source: 'offline',
         actionType: 'REPLAN',
-        message: 'Opening Cadence Replan to optimize your schedule around the overrun. (Using offline schedule)',
+        message: 'Ready to rebalance your remaining schedule around your energy curve.',
         replanReason: userPrompt,
       };
     }
 
     if (lower.includes('push') || lower.includes('shift') || lower.includes('delay')) {
+      const shiftMatch = lower.match(/(\d+)\s*min/);
+      const shiftMins = shiftMatch ? Math.min(180, Math.max(15, parseInt(shiftMatch[1], 10))) : 30;
       return {
+        source: 'offline',
         actionType: 'RESCHEDULE_TASK',
-        message: 'Shifted your afternoon tasks back by 30 minutes to buffer your schedule. (Using offline schedule)',
+        message: `Proposed shifting matching tasks by ${shiftMins} minutes. Confirm below to apply.`,
         rescheduleData: {
-          taskQuery: lower.includes('admin') ? 'admin' : 'inbox',
-          shiftMinutes: 30,
+          taskQuery: lower.includes('admin') ? 'admin' : lower.includes('afternoon') ? 'afternoon' : 'inbox',
+          shiftMinutes: shiftMins,
         },
       };
     }
 
-    if (lower.includes('schedule') || lower.includes('deep work') || lower.includes('block') || lower.includes('task')) {
+    if (
+      lower.includes('schedule') ||
+      lower.includes('deep work') ||
+      lower.includes('block') ||
+      lower.includes('task') ||
+      lower.includes('add')
+    ) {
+      const durMatch = lower.match(/(\d+)\s*m(?:in)?/);
+      const dur = durMatch ? Math.min(240, Math.max(15, parseInt(durMatch[1], 10))) : 45;
+      const slot = findBestSlot({
+        taskTitle: 'Focus Block',
+        category: lower.includes('admin') ? 'administration' : 'deep_work',
+        durationMinutes: dur,
+        currentDate: localParts.dateStr,
+        nowMinutes: localParts.minutesFromMidnight,
+        routine: context.routine,
+        existingSlots: context.tasks,
+        timeZone,
+      });
+
+      const titleGuess = lower.includes('product spec')
+        ? 'Write product spec'
+        : lower.includes('admin')
+        ? 'Admin batch'
+        : 'Deep work block';
+
       return {
+        source: 'offline',
         actionType: 'CREATE_TASK',
-        message: 'Scheduled 45 minutes of Deep Work in your morning peak at 09:10. (Using offline schedule)',
+        message: `Suggested ${dur}m "${titleGuess}" at ${slot.suggested_start_time} (${slot.reason}). Review and confirm below.`,
         createTaskData: {
-          title: lower.includes('product spec') ? 'Write product spec' : 'Deep work block',
-          durationMinutes: 45,
-          category: 'deep_work',
-          suggestedStartTime: '09:10',
+          title: titleGuess,
+          durationMinutes: dur,
+          category: lower.includes('admin') ? 'administration' : 'deep_work',
+          suggestedStartTime: slot.suggested_start_time,
           priority: 'high',
         },
       };
     }
 
+    const readinessText =
+      typeof context.readinessScore === 'number'
+        ? `Your measured readiness is ${context.readinessScore}%. `
+        : '';
     return {
+      source: 'offline',
       actionType: 'GENERAL_ADVICE',
-      message: `Your readiness is ${context.readinessScore || 82}%. Your morning peak focus runs until 11:00, optimal for high-cognitive tasks, followed by a post-lunch slump at 13:30. (Using offline schedule)`,
+      message: `${readinessText}Peak focus runs ${phases.morningPeakFocus.start}–${phases.morningPeakFocus.end}, followed by your post-lunch dip at ${phases.postprandialDip.start} and second wind at ${phases.afternoonPeak.start}.`,
     };
   },
 
-  /**
-   * Action: ask matching Edge Function action
-   */
   async ask(
     prompt: string,
     context: {
       routine: RoutineModel;
       tasks: any[];
-      readinessScore?: number;
+      readinessScore?: number | null;
     }
   ): Promise<AiCommandResult> {
     return this.executeNaturalLanguageCommand(prompt, context);
