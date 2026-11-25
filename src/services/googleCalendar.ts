@@ -1,7 +1,31 @@
 import { CalendarEvent } from '../types/calendar';
 import { CadenceActivity, ACTIVITY_COLORS } from '../theme/colors';
-import { supabase, isSupabaseConfigured } from '../api/supabaseClient';
+import {
+  supabase,
+  getAuthenticatedSupabaseUser,
+  getGoogleProviderTokens,
+  saveGoogleProviderTokens,
+  clearGoogleProviderTokens,
+} from '../api/supabaseClient';
 import { useCalendarStore } from '../store/useCalendarStore';
+import {
+  getDeviceTimezone,
+  getLocalDateString,
+  getLocalDayUtcBounds,
+  shiftDateString,
+} from '../utils/timezone';
+
+export type GoogleCalendarSyncStatus =
+  | 'connected'
+  | 'disconnected'
+  | 'expired'
+  | 'error';
+
+export interface GoogleCalendarSyncResult {
+  events: CalendarEvent[];
+  status: GoogleCalendarSyncStatus;
+  error?: string;
+}
 
 export function classifyEventCategory(title: string, description: string = ''): CadenceActivity {
   const text = `${title} ${description}`.toLowerCase();
@@ -30,137 +54,248 @@ export function classifyEventCategory(title: string, description: string = ''): 
   return 'deep_work';
 }
 
+function mapGoogleItemsToCalendarEvents(items: any[], dateStr: string): CalendarEvent[] {
+  return (items || []).map((item: any) => {
+    const summary = item.summary || 'Calendar Event';
+    const description = item.description || '';
+    const category = classifyEventCategory(summary, description);
+    const isAllDay = Boolean(item.start?.date && !item.start?.dateTime);
+    let inclusiveEndDate = item.start?.date || dateStr;
+    if (isAllDay && item.end?.date && item.end.date > item.start.date) {
+      // Google Calendar end.date is exclusive (e.g. Nov 25 all-day has end.date = Nov 26)
+      inclusiveEndDate = shiftDateString(item.end.date, -1);
+    }
+    const startTime = isAllDay
+      ? `${item.start.date}T00:00:00`
+      : item.start?.dateTime || `${dateStr}T09:00:00`;
+    const endTime = isAllDay
+      ? `${inclusiveEndDate}T23:59:59`
+      : item.end?.dateTime || `${dateStr}T10:00:00`;
+
+    return {
+      id: `gcal-${item.id}`,
+      calendarId: 'cal-google-primary',
+      externalId: item.id,
+      source: 'google_calendar' as const,
+      title: summary,
+      description,
+      startTime,
+      endTime,
+      isAllDay,
+      category,
+      isLocked: true,
+      color: ACTIVITY_COLORS[category]?.dark || '#367E87',
+      location: item.location,
+    };
+  });
+}
+
 export const googleCalendarService = {
   /**
-   * Fetch events from Google Calendar REST API v3 using user's provider token
+   * Fetch events from Google Calendar REST API v3 using local timezone day bounds & pagination.
    */
-  async fetchRemoteEvents(providerToken: string, targetDate?: string): Promise<CalendarEvent[]> {
-    const dateStr = targetDate || new Date().toISOString().split('T')[0];
-    const timeMin = `${dateStr}T00:00:00.000Z`;
-    const timeMax = `${dateStr}T23:59:59.999Z`;
+  async fetchRemoteEvents(
+    providerToken: string,
+    targetDate?: string,
+    timeZone: string = getDeviceTimezone()
+  ): Promise<CalendarEvent[]> {
+    const dateStr = targetDate || getLocalDateString(new Date(), timeZone);
+    const { startUtcIso, endUtcIso } = getLocalDayUtcBounds(dateStr, timeZone);
 
-    const url = `https://www.googleapis.com/calendar/v3/calendars/primary/events?timeMin=${encodeURIComponent(
-      timeMin
-    )}&timeMax=${encodeURIComponent(timeMax)}&singleEvents=true&orderBy=startTime`;
+    const allItems: any[] = [];
+    let pageToken: string | undefined;
 
-    const response = await fetch(url, {
-      headers: {
-        Authorization: `Bearer ${providerToken}`,
-        Accept: 'application/json',
-      },
-    });
+    for (let page = 0; page < 5; page++) {
+      const url =
+        `https://www.googleapis.com/calendar/v3/calendars/primary/events` +
+        `?timeMin=${encodeURIComponent(startUtcIso)}` +
+        `&timeMax=${encodeURIComponent(endUtcIso)}` +
+        `&singleEvents=true&orderBy=startTime&maxResults=250` +
+        (pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : '');
 
-    if (!response.ok) {
-      throw new Error(`Google Calendar API error ${response.status}: ${await response.text()}`);
+      const response = await fetch(url, {
+        headers: {
+          Authorization: `Bearer ${providerToken}`,
+          Accept: 'application/json',
+        },
+      });
+
+      if (response.status === 401) {
+        const err = new Error('GOOGLE_TOKEN_EXPIRED');
+        (err as any).status = 401;
+        throw err;
+      }
+
+      if (response.status === 403) {
+        const err = new Error('GOOGLE_ACCESS_REVOKED');
+        (err as any).status = 403;
+        throw err;
+      }
+
+      if (!response.ok) {
+        throw new Error(`Google Calendar API error ${response.status}: ${await response.text()}`);
+      }
+
+      const data = await response.json();
+      if (Array.isArray(data.items)) {
+        allItems.push(...data.items);
+      }
+      if (!data.nextPageToken) {
+        break;
+      }
+      pageToken = data.nextPageToken;
     }
 
-    const data = await response.json();
-    const items = data.items || [];
-
-    return items.map((item: any) => {
-      const summary = item.summary || 'Calendar Event';
-      const description = item.description || '';
-      const category = classifyEventCategory(summary, description);
-      const isAllDay = !!item.start?.date;
-      const startTime = isAllDay ? `${item.start.date}T00:00:00` : item.start?.dateTime || `${dateStr}T09:00:00`;
-      const endTime = isAllDay ? `${item.end.date}T23:59:59` : item.end?.dateTime || `${dateStr}T10:00:00`;
-
-      return {
-        id: `gcal-${item.id}`,
-        calendarId: 'cal-google-primary',
-        title: summary,
-        description,
-        startTime,
-        endTime,
-        isAllDay,
-        color: ACTIVITY_COLORS[category]?.dark || '#367E87',
-        location: item.location,
-      };
-    });
+    return mapGoogleItemsToCalendarEvents(allItems, dateStr);
   },
 
   /**
-   * Sync Google Calendar events to local store and Supabase
+   * Sync Google Calendar events cleanly:
+   * - Uses SecureStore tokens (or server refresh via Edge Function when expired)
+   * - Never overwrites real calendars with fake placeholder events on auth expiry or empty day
    */
-  async syncCalendarEvents(providerToken?: string, userId?: string): Promise<CalendarEvent[]> {
-    const today = new Date().toISOString().split('T')[0];
-    let events: CalendarEvent[] = [];
+  async syncCalendarEvents(
+    explicitProviderToken?: string,
+    userId?: string,
+    targetDate?: string
+  ): Promise<GoogleCalendarSyncResult> {
+    const timeZone = getDeviceTimezone();
+    const dateStr = targetDate || getLocalDateString(new Date(), timeZone);
+    const realUser = await getAuthenticatedSupabaseUser();
 
-    if (providerToken && providerToken.trim().length > 0) {
+    if (!realUser) {
+      return {
+        events: [],
+        status: 'disconnected',
+        error: 'Sign in with Google to sync your Google Calendar events.',
+      };
+    }
+
+    const storedTokens = await getGoogleProviderTokens();
+    const activeToken = explicitProviderToken?.trim() || storedTokens.providerToken || '';
+    const refreshToken = storedTokens.providerRefreshToken || undefined;
+
+    if (!activeToken && !refreshToken) {
+      return {
+        events: [],
+        status: 'disconnected',
+        error: 'Google Calendar is not authorized yet. Sign in with Google to grant calendar access.',
+      };
+    }
+
+    let events: CalendarEvent[] = [];
+    let resolvedStatus: GoogleCalendarSyncStatus = 'connected';
+    let errorMsg: string | undefined;
+
+    const isStoredTokenStale =
+      !explicitProviderToken &&
+      Boolean(refreshToken) &&
+      (!storedTokens.expiresAtMs || Date.now() >= storedTokens.expiresAtMs - 60_000);
+
+    // 1. Try direct fetch ONLY if token is fresh; otherwise jump straight to server refresh
+    if (activeToken && !isStoredTokenStale) {
       try {
-        events = await this.fetchRemoteEvents(providerToken, today);
-      } catch (err) {
-        console.warn('[GoogleCalendar] Remote fetch failed, using fallback:', err);
+        events = await this.fetchRemoteEvents(activeToken, dateStr, timeZone);
+      } catch (err: any) {
+        if (err?.status === 401 || err?.message === 'GOOGLE_TOKEN_EXPIRED') {
+          resolvedStatus = 'expired';
+        } else if (err?.status === 403) {
+          await clearGoogleProviderTokens();
+          return {
+            events: [],
+            status: 'expired',
+            error: 'Google Calendar access was revoked. Reconnect Google Calendar in Profile.',
+          };
+        } else {
+          resolvedStatus = 'error';
+          errorMsg = err?.message || 'Unable to reach Google Calendar API.';
+        }
+      }
+    } else {
+      resolvedStatus = 'expired';
+    }
+
+    // 2. If token expired or past 1h lifetime, refresh/fetch via google-calendar-sync Edge Function
+    if (resolvedStatus === 'expired') {
+      try {
+        const { startUtcIso, endUtcIso } = getLocalDayUtcBounds(dateStr, timeZone);
+        const { data: fnData, error: fnErr } = await supabase.functions.invoke(
+          'google-calendar-sync',
+          {
+            body: {
+              providerToken: activeToken && !isStoredTokenStale ? activeToken : undefined,
+              providerRefreshToken: refreshToken,
+              timeMin: startUtcIso,
+              timeMax: endUtcIso,
+            },
+          }
+        );
+
+        if (!fnErr && fnData?.success) {
+          resolvedStatus = 'connected';
+          errorMsg = undefined;
+          events = mapGoogleItemsToCalendarEvents(fnData.items || [], dateStr);
+          if (fnData.refreshedToken) {
+            await saveGoogleProviderTokens({
+              providerToken: fnData.refreshedToken,
+              expiresInSeconds: fnData.refreshedExpiresIn || 3500,
+            });
+          }
+        } else if (fnData?.needsReconnect) {
+          resolvedStatus = 'expired';
+          if (fnData.code === 'REVOKED' || fnData.code === 'TOKEN_EXPIRED') {
+            await clearGoogleProviderTokens();
+          }
+          errorMsg = fnData.error || 'Google session expired. Reconnect via Profile -> Sign In.';
+        } else {
+          resolvedStatus = 'expired';
+          errorMsg = 'Google Calendar authorization expired. Reconnect with Google in Profile.';
+        }
+      } catch {
+        resolvedStatus = 'expired';
+        errorMsg = 'Google Calendar authorization expired. Reconnect with Google in Profile.';
       }
     }
 
-    // If no events fetched from Google (or no token), inject standard seed events for today
-    if (events.length === 0) {
-      events = [
-        {
-          id: `gcal-seed-1`,
-          calendarId: 'cal-work',
-          title: 'Draft Q4 strategy',
-          description: 'Deep focus on product roadmap and growth metrics',
-          startTime: `${today}T09:00:00`,
-          endTime: `${today}T10:40:00`,
-          isAllDay: false,
-          color: ACTIVITY_COLORS.deep_work.dark,
-        },
-        {
-          id: `gcal-seed-2`,
-          calendarId: 'cal-work',
-          title: 'Design review',
-          description: 'Figma review with design team',
-          startTime: `${today}T11:30:00`,
-          endTime: `${today}T12:30:00`,
-          isAllDay: false,
-          color: ACTIVITY_COLORS.creative_work.dark,
-        },
-        {
-          id: `gcal-seed-3`,
-          calendarId: 'cal-work',
-          title: 'Sprint Sync & Admin',
-          description: 'Team updates and email catchup',
-          startTime: `${today}T13:30:00`,
-          endTime: `${today}T14:15:00`,
-          isAllDay: false,
-          color: ACTIVITY_COLORS.administration.dark,
-        },
-      ];
+    if (resolvedStatus !== 'connected') {
+      return { events: [], status: resolvedStatus, error: errorMsg };
     }
 
-    // Hydrate local calendar store
+    // Hydrate local calendar store cleanly
     const calendarStore = useCalendarStore.getState();
     for (const ev of events) {
       calendarStore.addEvent(ev);
     }
 
-    // Upsert into Supabase calendar_events table
-    if (isSupabaseConfigured() && userId && userId !== 'guest-user-12345') {
+    // Persist synced events for real user
+    const targetUserId = userId && userId !== 'guest-user-12345' ? userId : realUser.id;
+    if (events.length > 0 && targetUserId) {
       try {
         const rows = events.map((ev) => ({
           id: ev.id,
-          user_id: userId,
-          calendar_id: ev.calendarId,
+          user_id: targetUserId,
+          calendar_id: ev.calendarId || 'cal-google-primary',
+          external_id: ev.externalId || ev.id,
+          source: 'google_calendar',
           title: ev.title,
           description: ev.description || '',
           start_time: ev.startTime,
           end_time: ev.endTime,
-          is_all_day: ev.isAllDay,
-          category: classifyEventCategory(ev.title, ev.description),
+          is_all_day: Boolean(ev.isAllDay),
+          category: ev.category || classifyEventCategory(ev.title, ev.description),
           color: ev.color,
           location: ev.location || null,
-          updated_at: new Date().toISOString(),
+          is_locked: true,
         }));
 
         await supabase.from('calendar_events').upsert(rows, { onConflict: 'id' });
       } catch (err) {
-        console.warn('[GoogleCalendar] Supabase upsert error (continuing locally):', err);
+        if (typeof __DEV__ !== 'undefined' && __DEV__) {
+          console.warn('[GoogleCalendar] Supabase upsert warning:', err);
+        }
       }
     }
 
-    return events;
+    return { events, status: 'connected' };
   },
 };
-
