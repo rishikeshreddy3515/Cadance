@@ -14,6 +14,18 @@ This file tracks items explicitly deferred outside the v1 personal-use build (`M
   - **Legal Policy Updates on `website/`:** Update Privacy Policy & Terms pages with plain disclosure of exact v1 data flows (email, tasks, routine, derived Health Connect sleep/HR/HRV summaries, on-device `expo-calendar` read/write, and non-retained Gemini timetable parsing) + owner legal review.
   - **EAS Production `.aab` Build (`eas build --profile production --platform android`)**: Deferred until owner confirmation.
 
+## Health Connect Play Console Declaration Reference (Deferred with Phase 8)
+
+- **Android Permissions Declared (`app.json`):**
+  - `android.permission.health.READ_SLEEP` (`SleepSession`)
+  - `android.permission.health.READ_HEART_RATE` (`HeartRate`)
+  - `android.permission.health.READ_HEART_RATE_VARIABILITY` (`HeartRateVariabilityRmssd`)
+- **Justification Text for Play Console Health Connect Declaration:**
+  - *Sleep:* Reads daily sleep duration solely to derive a bounded readiness score and explain whether short sleep shifts the user's circadian morning peak and energy ceiling.
+  - *Heart Rate:* Derives resting heart rate baseline over 1–7 days strictly on-device to adjust daily strain/recovery forecasts without uploading raw samples.
+  - *Heart Rate Variability (RMSSD):* Derives daily RMSSD readiness summary to modulate cognitive focus capacity and explain why energy recovery is high or reduced.
+  - *Privacy Note:* Only derived daily metrics (`sleep_hours`, `hrv_ms`, `resting_hr_bpm`, `readiness_score`) are synced per-user when signed in; users can wipe them anytime via "Disconnect and delete my health data".
+
 ## Observed Auth / Backend Follow-Ups (Not Modified in Feature Scope)
 
 - Supabase Edge Functions (`ai-schedule`, future `parse-timetable`) and `profiles` triggers require `npx --yes supabase db push --remote` and live secrets set on project `sdhmyrlprkwzpnqyoanm` before online features run end to end.

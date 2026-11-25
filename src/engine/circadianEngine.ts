@@ -24,6 +24,7 @@ import {
   minutesToHHMM,
   utcIsoToLocalParts,
 } from '../utils/timezone.ts';
+import { computeClampedBiometricAdjustment } from '../utils/biometricAdjustment.ts';
 
 export type CircadianPhaseKey =
   | 'sleep'
@@ -282,23 +283,7 @@ export function calculateCircadianPhases(routine: RoutineModel): CircadianPhases
  * Never fabricates signal from missing/unavailable/estimated placeholders.
  */
 export function computeMeasuredBiometricFactor(biometrics?: DailyBiometrics | null): number {
-  if (!biometrics || biometrics.source !== 'measured') {
-    return 1.0;
-  }
-
-  let adjustment = 0;
-  if (typeof biometrics.readinessScore === 'number') {
-    adjustment += ((biometrics.readinessScore - 80) / 100) * 0.14;
-  } else {
-    if (typeof biometrics.sleepHours === 'number') {
-      adjustment += ((biometrics.sleepHours - 7.5) / 8) * 0.10;
-    }
-    if (typeof biometrics.hrvMs === 'number') {
-      adjustment += ((biometrics.hrvMs - 60) / 60) * 0.06;
-    }
-  }
-
-  return Math.max(0.82, Math.min(1.1, 1 + adjustment));
+  return computeClampedBiometricAdjustment(biometrics).factor;
 }
 
 /**
@@ -315,7 +300,8 @@ export function energy(
   const h = normHour(hour);
   const w = normalizeRoutineProfile(profile);
   const time = decimalHourToTime(h);
-  const biometricFactor = computeMeasuredBiometricFactor(biometrics);
+  const adjustment = computeClampedBiometricAdjustment(biometrics);
+  const biometricFactor = adjustment.factor;
 
   const sleeping = isHourInWindow(h, w.sleepHour, w.wakeHour);
 
@@ -336,9 +322,11 @@ export function energy(
       baseline = 20;
     }
   } else {
-    // Evaluate continuous piecewise raised-cosine spline through biological phase knots
+    // Evaluate continuous piecewise raised-cosine spline through biological phase knots (with bounded sleep lag)
     const peakMidOffset =
-      hoursForward(w.wakeHour, w.peakStart) + hoursForward(w.peakStart, w.peakEnd) * 0.5;
+      hoursForward(w.wakeHour, w.peakStart) +
+      hoursForward(w.peakStart, w.peakEnd) * 0.5 +
+      adjustment.peakShiftHours;
     const slumpMidOffset =
       hoursForward(w.wakeHour, w.slumpStart) + hoursForward(w.slumpStart, w.slumpEnd) * 0.5;
     const secondMidOffset =

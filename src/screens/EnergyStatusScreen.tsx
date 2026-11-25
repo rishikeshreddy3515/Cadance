@@ -20,7 +20,8 @@ import {
   getLocalTimeParts,
   parseHHMM,
 } from '../utils/timezone';
-import { getHealthConnectStatus } from '../services/healthConnect';
+import { getHealthConnectStatus, healthConnectService, HealthConnectStatusDetail } from '../services/healthConnect';
+import { computeClampedBiometricAdjustment } from '../utils/biometricAdjustment';
 
 interface EnergyStatusScreenProps {
   onOpenCircadianRhythm?: () => void;
@@ -95,7 +96,21 @@ export const EnergyStatusScreen: React.FC<EnergyStatusScreenProps> = ({
     };
   }, [caffeineTime, nowParts.minutesFromMidnight]);
 
-  const hcStatus = getHealthConnectStatus();
+  const [hcDetail, setHcDetail] = useState<HealthConnectStatusDetail>(() => getHealthConnectStatus());
+  const bioAdjustment = useMemo(
+    () => computeClampedBiometricAdjustment(dailyBiometrics),
+    [dailyBiometrics]
+  );
+
+  useEffect(() => {
+    let active = true;
+    healthConnectService.checkAvailability().then((res) => {
+      if (active) setHcDetail(res);
+    }).catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   return (
     <View style={[styles.container, { backgroundColor: theme.background }]}>
@@ -221,21 +236,39 @@ export const EnergyStatusScreen: React.FC<EnergyStatusScreenProps> = ({
               </View>
             </View>
 
-            {/* Honest source note when biometrics are unavailable */}
-            {!isMeasured && (
+            {/* Biometric explanation when active, or honest unavailable notice */}
+            {isMeasured && bioAdjustment.explanation ? (
               <View
+                style={[
+                  styles.biometricNoticePill,
+                  { backgroundColor: theme.secondarySurface, borderColor: theme.primaryOlive },
+                ]}
+              >
+                <Text style={[styles.biometricNoticeText, { color: theme.text, fontFamily: FONTS.urbanistMedium }]}>
+                  {bioAdjustment.explanation}
+                </Text>
+              </View>
+            ) : !isMeasured ? (
+              <TouchableOpacity
+                disabled={hcDetail.state !== 'missing_app' && hcDetail.state !== 'needs_update'}
+                onPress={() => {
+                  void healthConnectService.openInstallOrUpdatePlayStore();
+                }}
+                activeOpacity={0.8}
                 style={[
                   styles.biometricNoticePill,
                   { backgroundColor: theme.secondarySurface, borderColor: theme.border },
                 ]}
               >
                 <Text style={[styles.biometricNoticeText, { color: theme.secondaryText, fontFamily: FONTS.urbanistMedium }]}>
-                  {hcStatus.available
+                  {hcDetail.available
                     ? 'Sync Health Connect for wearable telemetry · Showing rhythm model'
-                    : 'Using rhythm model · Biometrics require Android dev build'}
+                    : hcDetail.state === 'missing_app' || hcDetail.state === 'needs_update'
+                      ? `${hcDetail.reason} Tap to install/update Health Connect.`
+                      : 'Using rhythm model · Biometrics require Android dev build'}
                 </Text>
-              </View>
-            )}
+              </TouchableOpacity>
+            ) : null}
 
             {/* Sub-Ring Timestamps: Live Now and Wind-down */}
             <View style={styles.subRingTimeRow}>

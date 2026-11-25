@@ -14,7 +14,11 @@ import { useTheme } from '../theme/useTheme';
 import { FONTS } from '../theme/typography';
 import { DotMatrixBackground } from '../components/common/DotMatrixBackground';
 import { syncService, ConnectedSourcesConfig } from '../services/syncService';
-import { getHealthConnectStatus } from '../services/healthConnect';
+import {
+  getHealthConnectStatus,
+  healthConnectService,
+  type HealthConnectStatusDetail,
+} from '../services/healthConnect';
 import {
   deviceCalendarService,
   type DeviceCalendarPermissionInfo,
@@ -47,18 +51,19 @@ export const ConnectScreen: React.FC<ConnectScreenProps> = ({ onComplete }) => {
   const [deviceCalendars, setDeviceCalendars] = useState<DeviceCalendarCandidate[]>([]);
   const [selectedCalendarId, setSelectedCalendarId] = useState<string | null>(null);
   const [writeTasksToCal, setWriteTasksToCal] = useState(false);
-  const hcStatus = getHealthConnectStatus();
+  const [hcStatus, setHcStatus] = useState<HealthConnectStatusDetail>(() => getHealthConnectStatus());
+  const [isDeletingHealth, setIsDeletingHealth] = useState(false);
 
   const [connections, setConnections] = useState<ConnectionItem[]>([
     {
       id: 'health',
       badge: 'H',
       name: 'Health Connect',
-      description: 'Sleep, HRV, heart rate',
+      description: 'Read-only Sleep, HRV, Heart Rate',
       enabled: false,
       availabilityNote: hcStatus.available
         ? 'Native module ready'
-        : 'Requires Android dev build (unavailable in Expo Go)',
+        : hcStatus.reason,
     },
     {
       id: 'gcal',
@@ -102,13 +107,21 @@ export const ConnectScreen: React.FC<ConnectScreenProps> = ({ onComplete }) => {
       syncService.getConnectedSources(),
       deviceCalendarService.getPermissionState(),
       deviceCalendarService.isWriteTasksEnabled(),
+      healthConnectService.checkAvailability(),
     ])
-      .then(async ([cfg, perm, writeEnabled]) => {
+      .then(async ([cfg, perm, writeEnabled, hcAvail]) => {
         if (!active) return;
+        setHcStatus(hcAvail);
         setConnections((prev) =>
           prev.map((c) => ({
             ...c,
             enabled: cfg[c.id as keyof ConnectedSourcesConfig] ?? c.enabled,
+            availabilityNote:
+              c.id === 'health'
+                ? hcAvail.available
+                  ? 'Native module ready'
+                  : hcAvail.reason
+                : c.availabilityNote,
           }))
         );
         setCalPermInfo(perm);
@@ -149,8 +162,26 @@ export const ConnectScreen: React.FC<ConnectScreenProps> = ({ onComplete }) => {
   };
 
   const toggleConnection = async (id: ConnectionItem['id']) => {
-    if (id === 'health' && !hcStatus.available) {
-      setStatusMessage(hcStatus.reason);
+    if (id === 'health') {
+      const current = connections.find((c) => c.id === 'health')?.enabled ?? false;
+      if (!current) {
+        const latestHc = await healthConnectService.checkAvailability();
+        setHcStatus(latestHc);
+        if (!latestHc.available) {
+          setStatusMessage(latestHc.reason);
+          persistConnectionState('health', false);
+          return;
+        }
+        const perm = await healthConnectService.requestPermissions();
+        setStatusMessage(perm.message);
+        if (!perm.grantedAny) {
+          persistConnectionState('health', false);
+          return;
+        }
+      } else {
+        setStatusMessage(null);
+      }
+      persistConnectionState('health', !current);
       return;
     }
 
@@ -333,6 +364,60 @@ export const ConnectScreen: React.FC<ConnectScreenProps> = ({ onComplete }) => {
           <Text style={[styles.privacyNote, { color: theme.secondaryText, fontFamily: FONTS.urbanistRegular }]}>
             Raw wearable HRV and heart rate metrics remain private and are never sent to AI models.
           </Text>
+
+          {(hcStatus.state === 'missing_app' || hcStatus.state === 'needs_update') && (
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel="Install or update Health Connect from Play Store"
+              style={[
+                styles.card,
+                { backgroundColor: 'rgba(56, 189, 248, 0.12)', borderColor: 'rgba(56, 189, 248, 0.45)', marginTop: 12 },
+              ]}
+              onPress={() => {
+                void healthConnectService.openInstallOrUpdatePlayStore();
+              }}
+              activeOpacity={0.85}
+            >
+              <Text style={[styles.cardTitle, { color: '#38BDF8', fontFamily: FONTS.urbanistSemiBold }]}>
+                {hcStatus.state === 'missing_app' ? 'Install Health Connect' : 'Update Health Connect'}
+              </Text>
+              <Text style={[styles.cardDescription, { color: theme.text, marginTop: 4 }]}>
+                {hcStatus.reason} Tap to open Google Play Store.
+              </Text>
+            </TouchableOpacity>
+          )}
+
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel="Disconnect and delete my health data"
+            disabled={isDeletingHealth}
+            style={[
+              styles.card,
+              {
+                backgroundColor: 'rgba(239, 68, 68, 0.09)',
+                borderColor: 'rgba(239, 68, 68, 0.35)',
+                marginTop: 12,
+              },
+            ]}
+            onPress={async () => {
+              setIsDeletingHealth(true);
+              try {
+                const res = await healthConnectService.disconnectAndDeleteHealthData();
+                persistConnectionState('health', false);
+                setStatusMessage(res.message);
+              } finally {
+                setIsDeletingHealth(false);
+              }
+            }}
+            activeOpacity={0.85}
+          >
+            <Text style={[styles.cardTitle, { color: '#EF4444', fontFamily: FONTS.urbanistSemiBold }]}>
+              {isDeletingHealth ? 'Clearing Health Data...' : 'Disconnect and delete my health data'}
+            </Text>
+            <Text style={[styles.cardDescription, { color: theme.secondaryText, marginTop: 4 }]}>
+              Stops Health Connect sync and wipes stored daily sleep, HR, and HRV metrics from your account.
+            </Text>
+          </TouchableOpacity>
 
           {calPermInfo?.status === 'blocked' && (
             <TouchableOpacity

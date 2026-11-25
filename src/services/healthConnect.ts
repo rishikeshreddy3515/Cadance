@@ -1,8 +1,16 @@
-import { Platform, NativeModules } from 'react-native';
+import { Platform, NativeModules, Linking } from 'react-native';
 import { DailyBiometrics } from '../types/energy';
 import { supabase, getAuthenticatedSupabaseUser } from '../api/supabaseClient';
 import { useEnergyStore } from '../store/useEnergyStore';
-import { getDeviceTimezone, getLocalDateString, getLocalDayUtcBounds } from '../utils/timezone';
+import { deriveBiometricsFromSamples } from '../utils/biometricAdjustment';
+import { CONNECTED_SOURCES_KEY } from './syncService';
+import { storage } from '../utils/storage';
+import {
+  getDeviceTimezone,
+  getLocalDateString,
+  getLocalDayUtcBounds,
+  shiftDateString,
+} from '../utils/timezone';
 
 // Safe runtime detection of react-native-health-connect (only present in custom Android dev builds)
 let nativeHealthConnect: any = null;
@@ -13,10 +21,38 @@ try {
   nativeHealthConnect = null;
 }
 
-export const getHealthConnectStatus = (): { available: boolean; reason: string } => {
+export type HealthConnectAvailability =
+  | 'available'
+  | 'missing_app'
+  | 'needs_update'
+  | 'unsupported_platform'
+  | 'missing_native_build';
+
+export interface HealthConnectStatusDetail {
+  available: boolean;
+  state: HealthConnectAvailability;
+  reason: string;
+}
+
+export interface HealthConnectPermissionResult {
+  grantedAny: boolean;
+  grantedAll: boolean;
+  grantedTypes: string[];
+  deniedTypes: string[];
+  message: string;
+}
+
+const REQUIRED_HC_PERMISSIONS = [
+  { accessType: 'read', recordType: 'SleepSession' },
+  { accessType: 'read', recordType: 'HeartRate' },
+  { accessType: 'read', recordType: 'HeartRateVariabilityRmssd' },
+] as const;
+
+export const getHealthConnectStatus = (): HealthConnectStatusDetail => {
   if (Platform.OS !== 'android') {
     return {
       available: false,
+      state: 'unsupported_platform',
       reason: 'Android Health Connect is unavailable on this platform.',
     };
   }
@@ -26,11 +62,13 @@ export const getHealthConnectStatus = (): { available: boolean; reason: string }
   if (!hasNativeBinary) {
     return {
       available: false,
+      state: 'missing_native_build',
       reason: 'Health Connect requires a custom Android dev build (not supported in Expo Go).',
     };
   }
   return {
     available: true,
+    state: 'available',
     reason: 'Health Connect native bridge ready.',
   };
 };
@@ -59,37 +97,129 @@ export const makeUnavailableBiometrics = (
 
 export const healthConnectService = {
   /**
-   * Request permissions for sleep, heart rate, and HRV if native module is present
+   * Checks live Health Connect SDK provider availability (installed / needs update / unavailable).
    */
-  async requestPermissions(): Promise<boolean> {
-    if (!isHealthConnectAvailable()) {
-      return false;
+  async checkAvailability(): Promise<HealthConnectStatusDetail> {
+    const base = getHealthConnectStatus();
+    if (!base.available || !nativeHealthConnect?.getSdkStatus) {
+      return base;
     }
 
     try {
-      await nativeHealthConnect.initialize();
-      const granted = await nativeHealthConnect.requestPermission([
-        { accessType: 'read', recordType: 'SleepSession' },
-        { accessType: 'read', recordType: 'HeartRate' },
-        { accessType: 'read', recordType: 'HeartRateVariabilityRmssd' },
-      ]);
-      return Boolean(granted);
-    } catch (err) {
-      if (typeof __DEV__ !== 'undefined' && __DEV__) {
-        console.warn('[HealthConnect] Permission request failed:', err);
+      const sdkStatus = await nativeHealthConnect.getSdkStatus();
+      const constants = nativeHealthConnect.SdkAvailabilityStatus || {
+        SDK_UNAVAILABLE: 1,
+        SDK_UNAVAILABLE_PROVIDER_UPDATE_REQUIRED: 2,
+        SDK_AVAILABLE: 3,
+      };
+      if (sdkStatus === constants.SDK_UNAVAILABLE_PROVIDER_UPDATE_REQUIRED) {
+        return {
+          available: false,
+          state: 'needs_update',
+          reason: 'Health Connect app requires an update from Google Play.',
+        };
       }
-      return false;
+      if (sdkStatus === constants.SDK_UNAVAILABLE) {
+        return {
+          available: false,
+          state: 'missing_app',
+          reason: 'Health Connect app is not installed on this Android device.',
+        };
+      }
+      return base;
+    } catch {
+      return base;
+    }
+  },
+
+  async openInstallOrUpdatePlayStore(): Promise<void> {
+    try {
+      await Linking.openURL('market://details?id=com.google.android.apps.healthdata');
+    } catch {
+      await Linking.openURL(
+        'https://play.google.com/store/apps/details?id=com.google.android.apps.healthdata'
+      ).catch(() => {});
+    }
+  },
+
+  async openSettings(): Promise<void> {
+    try {
+      nativeHealthConnect?.openHealthConnectSettings?.();
+    } catch {
+      // ignore if native bridge absent
     }
   },
 
   /**
-   * Reads real biometrics from native Health Connect when available.
-   * Never fabricates fake measurements (returns explicit source: 'unavailable' otherwise).
+   * Requests Sleep, HeartRate, and HRV read permissions, reporting partial vs full grants honestly.
    */
-  async getDailyBiometrics(targetDate?: string): Promise<DailyBiometrics> {
+  async requestPermissions(): Promise<HealthConnectPermissionResult> {
+    const status = await this.checkAvailability();
+    if (!status.available) {
+      return {
+        grantedAny: false,
+        grantedAll: false,
+        grantedTypes: [],
+        deniedTypes: REQUIRED_HC_PERMISSIONS.map((p) => p.recordType),
+        message: status.reason,
+      };
+    }
+
+    try {
+      await nativeHealthConnect.initialize();
+      const grantedList: { recordType: string }[] =
+        (await nativeHealthConnect.requestPermission([...REQUIRED_HC_PERMISSIONS])) || [];
+      const grantedTypes = grantedList.map((g) => g.recordType);
+      const deniedTypes = REQUIRED_HC_PERMISSIONS.map((p) => p.recordType).filter(
+        (rt) => !grantedTypes.includes(rt)
+      );
+
+      if (grantedTypes.length === 0) {
+        return {
+          grantedAny: false,
+          grantedAll: false,
+          grantedTypes: [],
+          deniedTypes,
+          message: 'Health Connect permissions were denied.',
+        };
+      }
+
+      if (deniedTypes.length > 0) {
+        return {
+          grantedAny: true,
+          grantedAll: false,
+          grantedTypes,
+          deniedTypes,
+          message: `Partial grant (${grantedTypes.join(', ')}). Denied: ${deniedTypes.join(', ')}.`,
+        };
+      }
+
+      return {
+        grantedAny: true,
+        grantedAll: true,
+        grantedTypes,
+        deniedTypes: [],
+        message: 'All Health Connect read permissions granted.',
+      };
+    } catch (err: any) {
+      return {
+        grantedAny: false,
+        grantedAll: false,
+        grantedTypes: [],
+        deniedTypes: REQUIRED_HC_PERMISSIONS.map((p) => p.recordType),
+        message: err?.message || 'Health Connect permission request failed.',
+      };
+    }
+  },
+
+  /**
+   * Reads the recent 1 to 7 day window from Health Connect and derives daily metrics cleanly.
+   * Never fabricates fake measurements (returns explicit source: 'unavailable' when missing).
+   */
+  async getDailyBiometrics(targetDate?: string, lookbackDays: number = 7): Promise<DailyBiometrics> {
     const timeZone = getDeviceTimezone();
     const dateStr = targetDate || getLocalDateString(new Date(), timeZone);
-    const status = getHealthConnectStatus();
+    const status = await this.checkAvailability();
 
     if (!status.available) {
       return makeUnavailableBiometrics(dateStr, status.reason);
@@ -97,140 +227,53 @@ export const healthConnectService = {
 
     try {
       await nativeHealthConnect.initialize();
-      const { startUtcIso, endUtcIso } = getLocalDayUtcBounds(dateStr, timeZone);
+      const clampedDays = Math.max(1, Math.min(7, lookbackDays));
+      const windowStartDate = shiftDateString(dateStr, -(clampedDays - 1));
+      const { startUtcIso } = getLocalDayUtcBounds(windowStartDate, timeZone);
+      const { endUtcIso } = getLocalDayUtcBounds(dateStr, timeZone);
 
-      let sleepHours: number | null = null;
-      try {
-        const sleepRes = await nativeHealthConnect.readRecords('SleepSession', {
-          timeRangeFilter: {
-            operator: 'between',
-            startTime: startUtcIso,
-            endTime: endUtcIso,
-          },
-        });
-        if (sleepRes?.records?.length > 0) {
-          const totalMs = sleepRes.records.reduce((acc: number, r: any) => {
-            const start = new Date(r.startTime).getTime();
-            const end = new Date(r.endTime).getTime();
-            return acc + Math.max(0, end - start);
-          }, 0);
-          sleepHours = Math.round((totalMs / (1000 * 60 * 60)) * 10) / 10;
-        }
-      } catch (e) {
-        if (typeof __DEV__ !== 'undefined' && __DEV__) {
-          console.warn('[HealthConnect] Error reading sleep:', e);
-        }
-      }
-
-      let restingHr: number | null = null;
-      try {
-        const hrRes = await nativeHealthConnect.readRecords('HeartRate', {
-          timeRangeFilter: {
-            operator: 'between',
-            startTime: startUtcIso,
-            endTime: endUtcIso,
-          },
-        });
-        if (hrRes?.records?.length > 0) {
-          const allSamples = hrRes.records.flatMap((r: any) => r.samples || []);
-          const valid = allSamples.filter((s: any) => typeof s.beatsPerMinute === 'number');
-          if (valid.length > 0) {
-            const sum = valid.reduce((acc: number, s: any) => acc + s.beatsPerMinute, 0);
-            restingHr = Math.round(sum / valid.length);
-          }
-        }
-      } catch (e) {
-        if (typeof __DEV__ !== 'undefined' && __DEV__) {
-          console.warn('[HealthConnect] Error reading heart rate:', e);
-        }
-      }
-
-      let hrvMs: number | null = null;
-      try {
-        const hrvRes = await nativeHealthConnect.readRecords('HeartRateVariabilityRmssd', {
-          timeRangeFilter: {
-            operator: 'between',
-            startTime: startUtcIso,
-            endTime: endUtcIso,
-          },
-        });
-        if (hrvRes?.records?.length > 0) {
-          const valid = hrvRes.records.filter(
-            (r: any) => typeof r.heartRateVariabilityMillis === 'number'
-          );
-          if (valid.length > 0) {
-            const sum = valid.reduce((acc: number, r: any) => acc + r.heartRateVariabilityMillis, 0);
-            hrvMs = Math.round(sum / valid.length);
-          }
-        }
-      } catch (e) {
-        if (typeof __DEV__ !== 'undefined' && __DEV__) {
-          console.warn('[HealthConnect] Error reading HRV:', e);
-        }
-      }
-
-      // If no wearable records exist at all for this day, return honest unavailable
-      if (sleepHours === null && restingHr === null && hrvMs === null) {
-        return makeUnavailableBiometrics(dateStr, 'No Health Connect records logged for today yet.');
-      }
-
-      // Compute readiness only from the signals actually measured
-      let weightedSum = 0;
-      let totalWeight = 0;
-      if (hrvMs !== null) {
-        weightedSum += Math.min(100, Math.max(35, (hrvMs / 70) * 80)) * 0.45;
-        totalWeight += 0.45;
-      }
-      if (sleepHours !== null) {
-        weightedSum += Math.min(100, Math.max(35, (sleepHours / 8) * 85)) * 0.4;
-        totalWeight += 0.4;
-      }
-      if (restingHr !== null && restingHr > 0) {
-        weightedSum += Math.min(100, Math.max(35, (65 / restingHr) * 85)) * 0.15;
-        totalWeight += 0.15;
-      }
-
-      const readinessScore = totalWeight > 0 ? Math.round(weightedSum / totalWeight) : null;
-      let sleepHoursText = '--';
-      if (sleepHours !== null) {
-        const h = Math.floor(sleepHours);
-        const m = Math.round((sleepHours - h) * 60);
-        sleepHoursText = `${h}h ${String(m).padStart(2, '0')}`;
-      }
-
-      return {
-        date: dateStr,
-        sleepHours,
-        sleepHoursText,
-        hrvMs,
-        restingHrBpm: restingHr,
-        readinessScore,
-        source: 'measured',
-        statusReason: 'Measured via Android Health Connect',
+      const timeRangeFilter = {
+        operator: 'between',
+        startTime: startUtcIso,
+        endTime: endUtcIso,
       };
-    } catch (err) {
-      if (typeof __DEV__ !== 'undefined' && __DEV__) {
-        console.warn('[HealthConnect] Query error:', err);
-      }
+
+      const [sleepRes, hrRes, hrvRes] = await Promise.all([
+        nativeHealthConnect.readRecords('SleepSession', { timeRangeFilter }).catch(() => null),
+        nativeHealthConnect.readRecords('HeartRate', { timeRangeFilter }).catch(() => null),
+        nativeHealthConnect
+          .readRecords('HeartRateVariabilityRmssd', { timeRangeFilter })
+          .catch(() => null),
+      ]);
+
+      return deriveBiometricsFromSamples({
+        sleepRecords: sleepRes?.records || [],
+        heartRateRecords: hrRes?.records || [],
+        hrvRecords: hrvRes?.records || [],
+        targetDate: dateStr,
+        timeZone,
+      });
+    } catch {
       return makeUnavailableBiometrics(dateStr, 'Unable to read Health Connect telemetry.');
     }
   },
 
   /**
-   * Syncs biometrics into Zustand store and writes to Supabase ONLY if measured for an authenticated user.
+   * Syncs biometrics into Zustand store and writes derived daily metrics ONLY to Supabase
+   * when authenticated (never uploads raw sensor samples).
    */
   async syncBiometrics(userId?: string): Promise<DailyBiometrics> {
     const biometrics = await this.getDailyBiometrics();
     useEnergyStore.setState({ dailyBiometrics: biometrics });
 
-    if (biometrics.source !== 'measured') {
+    if (biometrics.source !== 'measured' && biometrics.source !== 'estimated') {
       return biometrics;
     }
 
     const realUser = await getAuthenticatedSupabaseUser();
     const targetUserId = userId && userId !== 'guest-user-12345' ? userId : realUser?.id;
 
-    if (targetUserId) {
+    if (realUser && targetUserId) {
       try {
         await supabase.from('biometrics_daily_metrics').upsert(
           {
@@ -240,18 +283,58 @@ export const healthConnectService = {
             hrv_ms: biometrics.hrvMs,
             resting_hr_bpm: biometrics.restingHrBpm,
             readiness_score: biometrics.readinessScore,
-            source: 'measured',
+            source: biometrics.source,
             updated_at: new Date().toISOString(),
           },
           { onConflict: 'user_id,date' }
         );
-      } catch (err) {
-        if (typeof __DEV__ !== 'undefined' && __DEV__) {
-          console.warn('[HealthConnect] Failed upserting measured biometrics:', err);
-        }
+      } catch {
+        // Offline tolerance; local derived metric remains visible
       }
     }
 
     return biometrics;
+  },
+
+  /**
+   * Disconnects Health Connect locally and deletes derived biometrics stored for this user in Supabase.
+   */
+  async disconnectAndDeleteHealthData(): Promise<{ deletedRemote: boolean; message: string }> {
+    try {
+      const cfg = (await storage.get<Record<string, boolean>>(CONNECTED_SOURCES_KEY)) || {};
+      await storage.set(CONNECTED_SOURCES_KEY, { ...cfg, health: false });
+    } catch {
+      // ignore local flag error
+    }
+
+    useEnergyStore.setState({
+      dailyBiometrics: makeUnavailableBiometrics(
+        undefined,
+        'Health Connect disconnected and health data cleared.'
+      ),
+    });
+
+    const realUser = await getAuthenticatedSupabaseUser();
+    let deletedRemote = false;
+    if (realUser) {
+      try {
+        const { error } = await supabase
+          .from('biometrics_daily_metrics')
+          .delete()
+          .eq('user_id', realUser.id);
+        deletedRemote = !error;
+      } catch {
+        deletedRemote = false;
+      }
+    }
+
+    return {
+      deletedRemote,
+      message: realUser
+        ? deletedRemote
+          ? 'Health Connect disconnected and your stored daily biometrics were deleted.'
+          : 'Health Connect disconnected locally. Retry online to finish clearing cloud metrics.'
+        : 'Health Connect disconnected and local metrics cleared.',
+    };
   },
 };
