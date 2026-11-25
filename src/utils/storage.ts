@@ -104,7 +104,7 @@ export const persistAtomEffect = <T>(key: StorageKey, options?: { defaultValue?:
           return JSON.parse(item) as T;
         }
         return options?.defaultValue ?? null;
-      } catch (err) {
+      } catch {
         console.warn(`[persistAtomEffect] Failed to read persisted value for key "${key}"`);
         return options?.defaultValue ?? null;
       }
@@ -118,7 +118,7 @@ export const persistAtomEffect = <T>(key: StorageKey, options?: { defaultValue?:
           const serialized = JSON.stringify(newValue);
           await AsyncStorage.setItem(key, serialized);
         }
-      } catch (err) {
+      } catch {
         console.warn(`[persistAtomEffect] Failed to persist value for key "${key}"`);
       }
     },
@@ -126,7 +126,7 @@ export const persistAtomEffect = <T>(key: StorageKey, options?: { defaultValue?:
     async reset(): Promise<void> {
       try {
         await AsyncStorage.removeItem(key);
-      } catch (err) {
+      } catch {
         console.warn(`[persistAtomEffect] Failed to remove persisted value for key "${key}"`);
       }
     },

@@ -8,20 +8,22 @@ import {
   StatusBar,
   ScrollView,
   ActivityIndicator,
+  Platform,
 } from 'react-native';
 import { useTheme } from '../theme/useTheme';
 import { FONTS } from '../theme/typography';
 import { DotMatrixBackground } from '../components/common/DotMatrixBackground';
-import { STORAGE_KEYS, storage } from '../utils/storage';
 import { syncService, ConnectedSourcesConfig } from '../services/syncService';
-import { RhythmSetupModal } from '../components/energy/RhythmSetupModal';
+import { getHealthConnectStatus } from '../services/healthConnect';
+import { useSystemStore } from '../store/useSystemStore';
 
 interface ConnectionItem {
-  id: string;
+  id: 'health' | 'gcal' | 'todoist' | 'glucose';
   badge: string;
   name: string;
   description: string;
   enabled: boolean;
+  availabilityNote?: string;
 }
 
 interface ConnectScreenProps {
@@ -30,23 +32,32 @@ interface ConnectScreenProps {
 
 export const ConnectScreen: React.FC<ConnectScreenProps> = ({ onComplete }) => {
   const { theme, isDark, toggleTheme } = useTheme();
+  const showExperimental = useSystemStore(
+    (s) => Boolean(s.featureFlagsAtom?.showExperimentalIntegrations)
+  );
 
   const [isSyncing, setIsSyncing] = useState(false);
-  const [showRhythmModal, setShowRhythmModal] = useState(false);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const hcStatus = getHealthConnectStatus();
+
   const [connections, setConnections] = useState<ConnectionItem[]>([
     {
       id: 'health',
       badge: 'H',
       name: 'Health Connect',
       description: 'Sleep, HRV, heart rate',
-      enabled: true,
+      enabled: false,
+      availabilityNote: hcStatus.available
+        ? 'Native module ready'
+        : 'Requires Android dev build (unavailable in Expo Go)',
     },
     {
       id: 'gcal',
       badge: 'G',
       name: 'Google Calendar',
-      description: 'Two-way sync',
-      enabled: true,
+      description: 'Read-only schedule sync',
+      enabled: false,
+      availabilityNote: 'Requires Google Sign-In',
     },
     {
       id: 'todoist',
@@ -75,12 +86,27 @@ export const ConnectScreen: React.FC<ConnectScreenProps> = ({ onComplete }) => {
     });
   }, []);
 
-  const toggleConnection = (id: string) => {
+  const visibleConnections = connections.filter((c) => {
+    if (c.id === 'todoist' || c.id === 'glucose') {
+      return showExperimental;
+    }
+    return true;
+  });
+
+  const toggleConnection = (id: ConnectionItem['id']) => {
+    if (id === 'health' && !hcStatus.available) {
+      setStatusMessage(hcStatus.reason);
+      return;
+    }
+
+    setStatusMessage(null);
     setConnections((prev) => {
-      const updated = prev.map((item) => (item.id === id ? { ...item, enabled: !item.enabled } : item));
+      const updated = prev.map((item) =>
+        item.id === id ? { ...item, enabled: !item.enabled } : item
+      );
       const config: ConnectedSourcesConfig = {
-        health: updated.find((c) => c.id === 'health')?.enabled ?? true,
-        gcal: updated.find((c) => c.id === 'gcal')?.enabled ?? true,
+        health: updated.find((c) => c.id === 'health')?.enabled ?? false,
+        gcal: updated.find((c) => c.id === 'gcal')?.enabled ?? false,
         todoist: updated.find((c) => c.id === 'todoist')?.enabled ?? false,
         glucose: updated.find((c) => c.id === 'glucose')?.enabled ?? false,
       };
@@ -89,22 +115,16 @@ export const ConnectScreen: React.FC<ConnectScreenProps> = ({ onComplete }) => {
     });
   };
 
-  const finalizeOnboarding = async () => {
+  const handleSaveAndSync = async () => {
     setIsSyncing(true);
     try {
       await syncService.syncAll();
-      await storage.set(STORAGE_KEYS.hasCompletedOnboarding, true);
-    } catch (e) {
-      console.warn('Failed executing sync on onboarding complete:', e);
+    } catch {
+      // Handled gracefully
     } finally {
       setIsSyncing(false);
       onComplete?.();
     }
-  };
-
-  const handleBuildCurve = () => {
-    // Prompt the user with LifeStack's chronotype & sleeping habits questionnaire
-    setShowRhythmModal(true);
   };
 
   return (
@@ -113,7 +133,6 @@ export const ConnectScreen: React.FC<ConnectScreenProps> = ({ onComplete }) => {
       <DotMatrixBackground />
 
       <SafeAreaView style={styles.safeArea}>
-        {/* Top Header with Theme Switcher Pill */}
         <View style={styles.topBar}>
           <TouchableOpacity
             style={[
@@ -127,6 +146,17 @@ export const ConnectScreen: React.FC<ConnectScreenProps> = ({ onComplete }) => {
               {isDark ? '🌙 Moonlight' : '☀️ Daylight'}
             </Text>
           </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[
+              styles.themeToggle,
+              { backgroundColor: theme.primarySurface, borderColor: theme.border },
+            ]}
+            onPress={onComplete}
+            activeOpacity={0.8}
+          >
+            <Text style={[styles.themeToggleText, { color: theme.text }]}>✕ Close</Text>
+          </TouchableOpacity>
         </View>
 
         <ScrollView
@@ -134,9 +164,8 @@ export const ConnectScreen: React.FC<ConnectScreenProps> = ({ onComplete }) => {
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
         >
-          {/* Header */}
           <Text style={[styles.brandLabel, { color: theme.secondaryText, fontFamily: FONTS.urbanistSemiBold }]}>
-            CADENCE
+            CADENCE · INTEGRATIONS
           </Text>
 
           <Text style={[styles.heading, { color: theme.text, fontFamily: FONTS.urbanistLight }]}>
@@ -144,12 +173,17 @@ export const ConnectScreen: React.FC<ConnectScreenProps> = ({ onComplete }) => {
           </Text>
 
           <Text style={[styles.subheading, { color: theme.secondaryText, fontFamily: FONTS.urbanistRegular }]}>
-            Connect the data that shapes your daily energy curve.
+            Connect supported sources that shape your daily energy curve and schedule.
           </Text>
 
-          {/* Connection Cards */}
+          {statusMessage && (
+            <View style={[styles.noticeCard, { backgroundColor: theme.secondarySurface, borderColor: theme.border }]}>
+              <Text style={[styles.noticeText, { color: theme.text }]}>{statusMessage}</Text>
+            </View>
+          )}
+
           <View style={styles.cardsContainer}>
-            {connections.map((item) => (
+            {visibleConnections.map((item) => (
               <TouchableOpacity
                 key={item.id}
                 style={[
@@ -163,7 +197,6 @@ export const ConnectScreen: React.FC<ConnectScreenProps> = ({ onComplete }) => {
                 onPress={() => toggleConnection(item.id)}
               >
                 <View style={styles.cardInner}>
-                  {/* Badge */}
                   <View
                     style={[
                       styles.badgeCircle,
@@ -178,7 +211,6 @@ export const ConnectScreen: React.FC<ConnectScreenProps> = ({ onComplete }) => {
                     </Text>
                   </View>
 
-                  {/* Info */}
                   <View style={styles.cardInfo}>
                     <Text style={[styles.cardTitle, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
                       {item.name}
@@ -186,9 +218,13 @@ export const ConnectScreen: React.FC<ConnectScreenProps> = ({ onComplete }) => {
                     <Text style={[styles.cardDescription, { color: theme.secondaryText, fontFamily: FONTS.urbanistRegular }]}>
                       {item.description}
                     </Text>
+                    {item.availabilityNote && (
+                      <Text style={[styles.availNote, { color: theme.secondaryText }]}>
+                        {item.availabilityNote}
+                      </Text>
+                    )}
                   </View>
 
-                  {/* Toggle Pill */}
                   <View
                     style={[
                       styles.switchPill,
@@ -204,9 +240,7 @@ export const ConnectScreen: React.FC<ConnectScreenProps> = ({ onComplete }) => {
                     <View
                       style={[
                         styles.switchKnob,
-                        {
-                          left: item.enabled ? 22 : 3,
-                        },
+                        { left: item.enabled ? 22 : 3 },
                       ]}
                     />
                   </View>
@@ -215,17 +249,15 @@ export const ConnectScreen: React.FC<ConnectScreenProps> = ({ onComplete }) => {
             ))}
           </View>
 
-          {/* Privacy Note */}
           <Text style={[styles.privacyNote, { color: theme.secondaryText, fontFamily: FONTS.urbanistRegular }]}>
-            Biometrics are processed on this device and never leave it.
+            Raw wearable HRV and heart rate metrics remain private and are never sent to AI models.
           </Text>
         </ScrollView>
 
-        {/* CTA Bottom Button */}
         <View style={styles.bottomBar}>
           <TouchableOpacity
             style={[styles.primaryButton, { backgroundColor: theme.primaryOlive }]}
-            onPress={handleBuildCurve}
+            onPress={handleSaveAndSync}
             disabled={isSyncing}
             activeOpacity={0.88}
           >
@@ -233,39 +265,25 @@ export const ConnectScreen: React.FC<ConnectScreenProps> = ({ onComplete }) => {
               <ActivityIndicator size="small" color="#0A0B0D" />
             ) : (
               <Text style={[styles.primaryButtonText, { fontFamily: FONTS.urbanistBold }]}>
-                Build my energy curve
+                Save & Sync Sources
               </Text>
             )}
           </TouchableOpacity>
         </View>
-
-        {/* LifeStack Sleeping Habits & Chronotype Questionnaire */}
-        <RhythmSetupModal
-          visible={showRhythmModal}
-          onClose={() => {
-            setShowRhythmModal(false);
-            finalizeOnboarding();
-          }}
-          onSaved={() => {
-            setShowRhythmModal(false);
-            finalizeOnboarding();
-          }}
-        />
       </SafeAreaView>
     </View>
   );
 };
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-  },
+  container: { flex: 1 },
   safeArea: {
     flex: 1,
+    paddingTop: Platform.OS === 'android' ? (StatusBar.currentHeight || 28) + 8 : 0,
   },
   topBar: {
     flexDirection: 'row',
-    justifyContent: 'flex-end',
+    justifyContent: 'space-between',
     paddingHorizontal: 20,
     paddingTop: 12,
   },
@@ -275,13 +293,8 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     borderWidth: 1,
   },
-  themeToggleText: {
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  scrollView: {
-    flex: 1,
-  },
+  themeToggleText: { fontSize: 12, fontWeight: '600' },
+  scrollView: { flex: 1 },
   scrollContent: {
     paddingHorizontal: 20,
     paddingTop: 20,
@@ -294,24 +307,21 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   heading: {
-    fontSize: 35,
-    lineHeight: 41,
+    fontSize: 32,
+    lineHeight: 38,
     letterSpacing: -0.5,
     marginBottom: 12,
   },
-  subheading: {
-    fontSize: 16,
-    lineHeight: 23,
-    marginBottom: 26,
-  },
-  cardsContainer: {
-    gap: 12,
-  },
-  card: {
-    borderRadius: 24,
+  subheading: { fontSize: 15, lineHeight: 22, marginBottom: 22 },
+  noticeCard: {
+    borderRadius: 14,
     borderWidth: 1,
-    overflow: 'hidden',
+    padding: 12,
+    marginBottom: 14,
   },
+  noticeText: { fontSize: 12.5, lineHeight: 18 },
+  cardsContainer: { gap: 12 },
+  card: { borderRadius: 24, borderWidth: 1, overflow: 'hidden' },
   cardInner: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -327,21 +337,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  badgeText: {
-    fontSize: 16,
-    fontWeight: '600',
-  },
-  cardInfo: {
-    flex: 1,
-  },
-  cardTitle: {
-    fontSize: 17,
-    fontWeight: '600',
-    marginBottom: 2,
-  },
-  cardDescription: {
-    fontSize: 13,
-  },
+  badgeText: { fontSize: 16, fontWeight: '600' },
+  cardInfo: { flex: 1 },
+  cardTitle: { fontSize: 17, fontWeight: '600', marginBottom: 2 },
+  cardDescription: { fontSize: 13 },
+  availNote: { fontSize: 11, marginTop: 3, opacity: 0.8 },
   switchPill: {
     width: 48,
     height: 28,
@@ -368,12 +368,7 @@ const styles = StyleSheet.create({
     marginTop: 18,
     paddingHorizontal: 4,
   },
-  bottomBar: {
-    position: 'absolute',
-    bottom: 28,
-    left: 20,
-    right: 20,
-  },
+  bottomBar: { position: 'absolute', bottom: 28, left: 20, right: 20 },
   primaryButton: {
     height: 56,
     borderRadius: 28,
@@ -385,10 +380,5 @@ const styles = StyleSheet.create({
     shadowRadius: 8,
     elevation: 4,
   },
-  primaryButtonText: {
-    fontSize: 17,
-    fontWeight: '700',
-    color: '#0A0B0D',
-  },
+  primaryButtonText: { fontSize: 17, fontWeight: '700', color: '#0A0B0D' },
 });
-

@@ -1,113 +1,123 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useEffect, useState } from 'react';
 import { View, Text, StyleSheet, LayoutChangeEvent } from 'react-native';
-import { Canvas, Line, Circle, Rect, vec } from '@shopify/react-native-skia';
+import { Canvas, Line, Circle, vec } from '@shopify/react-native-skia';
 import { useTheme } from '../../theme/useTheme';
 import { FONTS } from '../../theme/typography';
+import { useEnergyStore } from '../../store/useEnergyStore';
+import { calculateCircadianPhases } from '../../engine/circadianEngine';
+import {
+  decimalHourToTime,
+  getDeviceTimezone,
+  getLocalTimeParts,
+  timeToDecimalHour,
+} from '../../utils/timezone';
 
 interface RhythmPhase {
-  timeHours: number; // e.g. 8.5 = 08:30
+  timeHours: number;
   color: string;
   label: string;
 }
 
 interface RhythmRulerProps {
-  currentHour?: number; // e.g. 9.25 = 09:15
+  currentHour?: number;
 }
 
 export const RhythmRuler: React.FC<RhythmRulerProps> = ({ currentHour: propHour }) => {
   const { theme, isDark } = useTheme();
-  const [containerWidth, setContainerWidth] = React.useState(320);
+  const activeRoutineAtom = useEnergyStore((s) => s.activeRoutineAtom);
+  const [containerWidth, setContainerWidth] = useState(320);
 
-  const [liveHour, setLiveHour] = React.useState(() => {
-    const d = new Date();
-    return d.getHours() + d.getMinutes() / 60;
+  const [liveHour, setLiveHour] = useState(() => {
+    return getLocalTimeParts(new Date(), getDeviceTimezone()).decimalHour;
   });
 
-  React.useEffect(() => {
+  useEffect(() => {
     const timer = setInterval(() => {
-      const d = new Date();
-      setLiveHour(d.getHours() + d.getMinutes() / 60);
+      setLiveHour(getLocalTimeParts(new Date(), getDeviceTimezone()).decimalHour);
     }, 15000);
     return () => clearInterval(timer);
   }, []);
 
   const currentHour = propHour !== undefined ? propHour : liveHour;
-  const timeStr = React.useMemo(() => {
-    const h = Math.floor(currentHour);
-    const m = Math.round((currentHour - h) * 60);
-    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
-  }, [currentHour]);
+  const timeStr = useMemo(() => decimalHourToTime(currentHour), [currentHour]);
 
   const startHour = 6;
   const endHour = 22;
-  const totalHours = endHour - startHour; // 16 hours
+  const totalHours = endHour - startHour;
 
   const onLayout = (e: LayoutChangeEvent) => {
     const w = e.nativeEvent.layout.width;
     if (w > 0) setContainerWidth(w);
   };
 
-  const phases: RhythmPhase[] = useMemo(() => [
-    { timeHours: 8.0, color: theme.indicators.peak, label: 'Peak' },
-    { timeHours: 10.5, color: theme.indicators.peak, label: 'Peak' },
-    { timeHours: 12.5, color: theme.indicators.meal, label: 'Meal' },
-    { timeHours: 14.0, color: theme.indicators.slump, label: 'Slump' },
-    { timeHours: 15.0, color: theme.indicators.caffeineCutoff, label: 'Caffeine cutoff' },
-    { timeHours: 19.5, color: theme.indicators.peak, label: 'Peak' },
-  ], [theme]);
+  // Phase markers driven dynamically by the user's personalized routine
+  const phases: RhythmPhase[] = useMemo(() => {
+    const computed = calculateCircadianPhases(activeRoutineAtom);
+    const wakeH = timeToDecimalHour(activeRoutineAtom?.wakeTime || '06:30');
+    const caffeineH = timeToDecimalHour(activeRoutineAtom?.caffeineCutoff || '14:00');
+    const lunchH = (wakeH + 6.0) % 24;
 
-  // Compute tick lines
+    return [
+      { timeHours: timeToDecimalHour(computed.morningPeakFocus.start), color: theme.indicators.peak, label: 'Peak' },
+      { timeHours: lunchH, color: theme.indicators.meal, label: 'Meal' },
+      { timeHours: timeToDecimalHour(computed.postprandialDip.start), color: theme.indicators.slump, label: 'Slump' },
+      { timeHours: caffeineH, color: theme.indicators.caffeineCutoff, label: 'Caffeine cutoff' },
+      { timeHours: timeToDecimalHour(computed.afternoonPeak.start), color: theme.indicators.peak, label: 'Second wind' },
+    ];
+  }, [activeRoutineAtom, theme]);
+
   const { ticks, nowX, phaseDots } = useMemo(() => {
     const tickList = [];
     const pad = 12;
     const usableW = Math.max(containerWidth - pad * 2, 100);
+    const getX = (hour: number) => {
+      const clamped = Math.max(startHour, Math.min(endHour, hour));
+      return pad + ((clamped - startHour) / totalHours) * usableW;
+    };
 
-    const getX = (hour: number) => pad + ((hour - startHour) / totalHours) * usableW;
-
-    // Tick every 30 mins (total 32 steps)
     const steps = totalHours * 2;
     const axisY = 66;
 
     for (let s = 0; s <= steps; s++) {
       const h = startHour + s * 0.5;
       const x = getX(h);
-      const isMajor = s % 8 === 0; // Every 4 hours (06, 10, 14, 18, 22)
+      const isMajor = s % 8 === 0;
       const isHalf = s % 2 === 0;
 
       const tickH = isMajor ? 18 : isHalf ? 12 : 7;
-      const p1 = vec(x, axisY - tickH);
-      const p2 = vec(x, axisY);
-
       tickList.push({
         id: s,
-        p1,
-        p2,
+        p1: vec(x, axisY - tickH),
+        p2: vec(x, axisY),
         color: isMajor
-          ? (isDark ? 'rgba(255, 255, 255, 0.75)' : 'rgba(0, 0, 0, 0.65)')
-          : (isDark ? 'rgba(255, 255, 255, 0.28)' : 'rgba(0, 0, 0, 0.18)'),
+          ? isDark
+            ? 'rgba(255, 255, 255, 0.75)'
+            : 'rgba(0, 0, 0, 0.65)'
+          : isDark
+          ? 'rgba(255, 255, 255, 0.28)'
+          : 'rgba(0, 0, 0, 0.18)',
         strokeWidth: isMajor ? 1.6 : 1.1,
       });
     }
 
     const calculatedNowX = getX(currentHour);
-
-    const dots = phases.map((p, idx) => ({
-      id: idx,
-      cx: getX(p.timeHours),
-      cy: 36,
-      r: 4.8,
-      color: p.color,
-    }));
+    const dots = phases
+      .filter((p) => p.timeHours >= startHour && p.timeHours <= endHour)
+      .map((p, idx) => ({
+        id: idx,
+        cx: getX(p.timeHours),
+        cy: 36,
+        r: 4.8,
+        color: p.color,
+      }));
 
     return { ticks: tickList, nowX: calculatedNowX, phaseDots: dots };
-  }, [containerWidth, startHour, totalHours, currentHour, isDark, phases]);
+  }, [containerWidth, startHour, endHour, totalHours, currentHour, isDark, phases]);
 
   return (
     <View style={styles.container} onLayout={onLayout}>
-      {/* Skia Canvas for Ticks, Phase Dots & Now Pin Line */}
       <View style={{ height: 80, width: '100%' }}>
         <Canvas style={StyleSheet.absoluteFill}>
-          {/* Ticks */}
           {ticks.map((t) => (
             <Line
               key={t.id}
@@ -119,18 +129,10 @@ export const RhythmRuler: React.FC<RhythmRulerProps> = ({ currentHour: propHour 
             />
           ))}
 
-          {/* Phase circles */}
           {phaseDots.map((dot) => (
-            <Circle
-              key={dot.id}
-              cx={dot.cx}
-              cy={dot.cy}
-              r={dot.r}
-              color={dot.color}
-            />
+            <Circle key={dot.id} cx={dot.cx} cy={dot.cy} r={dot.r} color={dot.color} />
           ))}
 
-          {/* Now vertical indicator pin line */}
           <Line
             p1={vec(nowX, 22)}
             p2={vec(nowX, 66)}
@@ -139,12 +141,11 @@ export const RhythmRuler: React.FC<RhythmRulerProps> = ({ currentHour: propHour 
           />
         </Canvas>
 
-        {/* 'Now' Pill Badge Floating Over Canvas */}
         <View
           style={[
             styles.nowBadge,
             {
-              left: Math.max(nowX - 38, 6),
+              left: Math.max(6, Math.min(containerWidth - 88, nowX - 38)),
               minWidth: 76,
               paddingHorizontal: 8,
               backgroundColor: theme.primaryOlive,
@@ -157,7 +158,6 @@ export const RhythmRuler: React.FC<RhythmRulerProps> = ({ currentHour: propHour 
         </View>
       </View>
 
-      {/* Axis Hour Labels (06, 10, 14, 18, 22) */}
       <View style={styles.axisLabelsRow}>
         <Text style={[styles.axisLabel, { color: theme.secondaryText, fontFamily: FONTS.urbanistRegular }]}>06</Text>
         <Text style={[styles.axisLabel, { color: theme.secondaryText, fontFamily: FONTS.urbanistRegular }]}>10</Text>
@@ -166,7 +166,6 @@ export const RhythmRuler: React.FC<RhythmRulerProps> = ({ currentHour: propHour 
         <Text style={[styles.axisLabel, { color: theme.secondaryText, fontFamily: FONTS.urbanistRegular }]}>22</Text>
       </View>
 
-      {/* Legend Row */}
       <View style={styles.legendRow}>
         <View style={styles.legendItem}>
           <View style={[styles.legendDot, { backgroundColor: theme.indicators.peak }]} />

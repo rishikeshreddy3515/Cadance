@@ -54,7 +54,7 @@ export const TickGauge: React.FC<TickGaugeProps> = ({
       });
     }
     return list;
-  }, [percentage, size, totalTicks, activeColor, inactiveColor, center, rOuter, rInner, needleInner]);
+  }, [percentage, totalTicks, activeColor, inactiveColor, center, rOuter, rInner, needleInner]);
 
   return (
     <View style={{ width: size, height: size }}>

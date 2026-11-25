@@ -5,9 +5,7 @@ import {
   Text,
   TouchableOpacity,
   Modal,
-  Platform,
   StatusBar,
-  ScrollView,
 } from 'react-native';
 import { useTheme } from '../../theme/useTheme';
 import { FONTS } from '../../theme/typography';
@@ -15,6 +13,7 @@ import { CadenceActivity, ACTIVITY_COLORS } from '../../theme/colors';
 import { TiltCard3D } from '../common/TiltCard3D';
 import { Task } from '../../types/task';
 import { useTaskStore } from '../../store/useTaskStore';
+import { getDeviceTimezone, utcIsoToLocalParts } from '../../utils/timezone';
 
 interface TaskDetailModalProps {
   task: Task | null;
@@ -39,11 +38,8 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
   const catColor = isDark ? spec.dark : spec.light;
   const duration = task.durationMinutes || task.duration_minutes || task.estimatedDurationMinutes || 45;
   const scheduledTime = task.scheduled_start || task.scheduledStartTime;
-  const displayTime = scheduledTime
-    ? scheduledTime.includes('T')
-      ? scheduledTime.split('T')[1].slice(0, 5)
-      : scheduledTime.slice(0, 5)
-    : 'Unscheduled';
+  const localParts = scheduledTime ? utcIsoToLocalParts(scheduledTime, getDeviceTimezone()) : null;
+  const displayTime = localParts ? localParts.hhmm : 'Unscheduled';
 
   const handleToggle = () => {
     toggleTaskCompletion(task.id);
@@ -232,9 +228,25 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
                   },
                 ]}
               >
-                {task.isCompleted ? '↩ Mark Incomplete' : '✓ Mark Complete'}
+                {task.isCompleted ? '↩ Undo' : '✓ Complete'}
               </Text>
             </TouchableOpacity>
+
+            {onReschedule && !task.isCompleted && (
+              <TouchableOpacity
+                style={[
+                  styles.actionBtn,
+                  styles.deleteBtn,
+                  { borderColor: theme.border, backgroundColor: theme.primarySurface },
+                ]}
+                onPress={() => onReschedule(task)}
+                activeOpacity={0.8}
+              >
+                <Text style={[styles.actionBtnText, { color: theme.primaryOlive, fontFamily: FONTS.urbanistSemiBold }]}>
+                  Auto-Slot
+                </Text>
+              </TouchableOpacity>
+            )}
 
             <TouchableOpacity
               style={[

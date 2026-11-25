@@ -13,7 +13,7 @@ export const DotMatrixBackground: React.FC<DotMatrixBackgroundProps> = ({
   dotSize = 1.6,
 }) => {
   const { width, height } = useWindowDimensions();
-  const { theme, isDark } = useTheme();
+  const { isDark } = useTheme();
 
   const points = useMemo(() => {
     const pts = [];

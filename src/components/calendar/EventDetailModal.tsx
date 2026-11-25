@@ -178,6 +178,8 @@ export const EventDetailModal = forwardRef<BottomSheetModal, EventDetailModalPro
   }
 );
 
+EventDetailModal.displayName = 'EventDetailModal';
+
 const styles = StyleSheet.create({
   modalBackground: {
     backgroundColor: '#1E293B',

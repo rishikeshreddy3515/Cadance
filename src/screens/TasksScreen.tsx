@@ -18,6 +18,7 @@ import { TaskDetailModal } from '../components/tasks/TaskDetailModal';
 import { useTaskStore } from '../store/useTaskStore';
 import { Task } from '../types/task';
 import { CadenceTabBar, NavTab } from '../navigation/CadenceTabBar';
+import { getDeviceTimezone, utcIsoToLocalParts } from '../utils/timezone';
 
 interface TasksScreenProps {
   onAddTask?: () => void;
@@ -31,10 +32,12 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
   onLongPressAi,
 }) => {
   const { theme, isDark, toggleTheme } = useTheme();
-  const { tasks, toggleTaskCompletion, fetchTasks } = useTaskStore();
+  const { tasks, toggleTaskCompletion, fetchTasks, scheduleTaskToTimeline } = useTaskStore();
 
   const [selectedFilter, setSelectedFilter] = useState<string>('all');
   const [viewingTask, setViewingTask] = useState<Task | null>(null);
+  const [selectedCoverIndex, setSelectedCoverIndex] = useState(0);
+  const timeZone = getDeviceTimezone();
 
   useEffect(() => {
     fetchTasks();
@@ -50,73 +53,42 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
     { id: 'done', label: 'Done' },
   ];
 
-  // Calculate dynamic % scheduled in peak windows based on is_in_peak_window
   const totalTasks = tasks.length;
-  const peakTasksCount = tasks.filter((t) => t.isInPeakWindow !== false).length;
-  const peakPercentage = totalTasks > 0 ? Math.round((peakTasksCount / totalTasks) * 100) : 87;
+  const peakTasksCount = tasks.filter((t) => Boolean(t.isInPeakWindow)).length;
+  const peakPercentage = totalTasks > 0 ? Math.round((peakTasksCount / totalTasks) * 100) : 0;
 
-  // Breakdown of tasks by activity category for progress bar segments
-  const deepCount = tasks.filter((t) => (t.taskCategory || t.category) === 'deep_work').length || 1;
-  const creativeCount = tasks.filter((t) => (t.taskCategory || t.category) === 'creative_work').length || 1;
-  const adminCount = tasks.filter((t) => (t.taskCategory || t.category) === 'administration').length || 1;
-  const otherCount = tasks.filter((t) => !['deep_work', 'creative_work', 'administration'].includes((t.taskCategory || t.category) as any)).length || 1;
+  const deepCount = tasks.filter((t) => (t.taskCategory || t.category) === 'deep_work').length;
+  const creativeCount = tasks.filter((t) => (t.taskCategory || t.category) === 'creative_work').length;
+  const adminCount = tasks.filter((t) => (t.taskCategory || t.category) === 'administration').length;
+  const otherCount = tasks.filter(
+    (t) => !['deep_work', 'creative_work', 'administration'].includes((t.taskCategory || t.category) as string)
+  ).length;
 
-  const [selectedCoverIndex, setSelectedCoverIndex] = useState(0);
-
-  // Map tasks to 3D Glassmorphic Cover Flow items for interactive viewing
   const coverFlowItems: CoverFlowTaskItem[] = useMemo(() => {
-    if (tasks.length === 0) {
+    const activeTasks = tasks.filter((t) => !t.isCompleted);
+    if (activeTasks.length === 0) {
       return [
         {
-          id: 'demo-spec',
-          title: 'Write product spec',
+          id: 'empty-card',
+          title: 'Tap + to add a task',
           category: 'deep_work',
           durationMinutes: 45,
-          bestTime: '09:10',
-          windowLabel: 'Inside Peak',
+          bestTime: '09:00',
+          windowLabel: 'Peak Focus',
           isEmerald: true,
-          userCount: 3,
-          tabLabel: 'Spec',
-        },
-        {
-          id: 'demo-lic',
-          title: 'Licensing & Contracts',
-          category: 'administration',
-          durationMinutes: 30,
-          bestTime: '13:30',
-          windowLabel: 'Admin Slump',
-          userCount: 2,
-          tabLabel: 'Contracts',
-        },
-        {
-          id: 'demo-design',
-          title: 'Design Review',
-          category: 'creative_work',
-          durationMinutes: 45,
-          bestTime: '16:00',
-          windowLabel: 'Second Wind',
-          userCount: 4,
-          tabLabel: 'Design',
-        },
-        {
-          id: 'demo-sales',
-          title: 'Sales Strategy',
-          category: 'administration',
-          durationMinutes: 45,
-          bestTime: '17:00',
-          windowLabel: 'Day Wrap',
-          userCount: 3,
-          tabLabel: 'Sales',
+          userCount: 1,
+          tabLabel: 'Add Task',
         },
       ];
     }
 
-    return tasks.map((t, idx) => {
-      const timePart = t.scheduledStartTime?.includes('T')
-        ? t.scheduledStartTime.split('T')[1].substring(0, 5)
-        : '09:00';
+    return activeTasks.map((t, idx) => {
+      const localParts = t.scheduledStartTime
+        ? utcIsoToLocalParts(t.scheduledStartTime, timeZone)
+        : null;
+      const timePart = localParts ? localParts.hhmm : 'Unsched.';
       const cat = (t.taskCategory || t.category || 'deep_work') as CadenceActivity;
-      const isPeak = cat === 'deep_work' || cat === 'creative_work';
+      const isPeak = Boolean(t.isInPeakWindow);
 
       return {
         id: t.id,
@@ -124,20 +96,31 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
         category: cat,
         durationMinutes: t.durationMinutes || t.estimatedDurationMinutes || 45,
         bestTime: timePart,
-        windowLabel: isPeak ? 'Inside Peak' : 'Scheduled',
+        windowLabel: isPeak ? 'Inside Peak' : t.scheduledStartTime ? 'Scheduled' : 'Backlog',
         isEmerald: cat === 'deep_work' || idx === 0,
         userCount: idx + 1,
         tabLabel: t.title.length > 10 ? t.title.substring(0, 8) + '...' : t.title,
       };
     });
-  }, [tasks]);
+  }, [tasks, timeZone]);
 
-  // Filter tasks
+  const safeCoverIndex = Math.min(selectedCoverIndex, Math.max(0, coverFlowItems.length - 1));
+
   const filteredTasks = tasks.filter((t) => {
     if (selectedFilter === 'all') return !t.isCompleted;
     if (selectedFilter === 'done') return t.isCompleted;
-    return (t.taskCategory || t.category) === selectedFilter;
+    return !t.isCompleted && (t.taskCategory || t.category) === selectedFilter;
   });
+
+  const handleRescheduleFromDetail = async (task: Task) => {
+    await scheduleTaskToTimeline(task.id);
+    setViewingTask(null);
+  };
+
+  // Sync viewingTask with live store state so toggle completion reflects immediately inside modal
+  const liveViewingTask = viewingTask
+    ? tasks.find((t) => t.id === viewingTask.id) || viewingTask
+    : null;
 
   return (
     <View style={[styles.container, { backgroundColor: theme.background }]}>
@@ -153,6 +136,8 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
 
           <View style={styles.topActionsRow}>
             <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
               style={[
                 styles.iconBtn,
                 { backgroundColor: theme.primarySurface, borderColor: theme.border },
@@ -164,6 +149,8 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
             </TouchableOpacity>
 
             <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel="Add new task"
               style={[
                 styles.iconBtn,
                 { backgroundColor: theme.primarySurface, borderColor: theme.border },
@@ -183,7 +170,7 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
         >
-          {/* Top OliveTint Summary Hero Card */}
+          {/* Summary Hero Card */}
           <View
             style={[
               styles.summaryCard,
@@ -196,10 +183,11 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
             <View style={styles.summaryTopRow}>
               <View>
                 <Text style={[styles.summaryCategory, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
-                  This week
+                  Task alignment
                 </Text>
                 <Text style={[styles.summaryTaskCount, { color: theme.secondaryText, fontFamily: FONTS.urbanistRegular }]}>
-                  <Text style={{ fontFamily: FONTS.dotoBold }}>{tasks.length}</Text> tasks scheduled
+                  <Text style={{ fontFamily: FONTS.dotoBold }}>{totalTasks}</Text> total task
+                  {totalTasks === 1 ? '' : 's'}
                 </Text>
               </View>
 
@@ -217,60 +205,85 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
               </Text>
             </View>
 
-            {/* Multi-Segment Horizontal Progress Bar */}
-            <View style={styles.progressBarContainer}>
-              <View
-                style={[
-                  styles.progressBarSegment,
-                  { flex: deepCount, backgroundColor: isDark ? ACTIVITY_COLORS.deep_work.dark : ACTIVITY_COLORS.deep_work.light },
-                ]}
-              />
-              <View
-                style={[
-                  styles.progressBarSegment,
-                  { flex: creativeCount, backgroundColor: isDark ? ACTIVITY_COLORS.creative_work.dark : ACTIVITY_COLORS.creative_work.light },
-                ]}
-              />
-              <View
-                style={[
-                  styles.progressBarSegment,
-                  { flex: adminCount, backgroundColor: isDark ? ACTIVITY_COLORS.administration.dark : ACTIVITY_COLORS.administration.light },
-                ]}
-              />
-              <View
-                style={[
-                  styles.progressBarSegment,
-                  { flex: otherCount, backgroundColor: isDark ? ACTIVITY_COLORS.recovery.dark : ACTIVITY_COLORS.recovery.light },
-                ]}
-              />
-            </View>
+            {totalTasks > 0 && (
+              <View style={styles.progressBarContainer}>
+                {deepCount > 0 && (
+                  <View
+                    style={[
+                      styles.progressBarSegment,
+                      {
+                        flex: deepCount,
+                        backgroundColor: isDark ? ACTIVITY_COLORS.deep_work.dark : ACTIVITY_COLORS.deep_work.light,
+                      },
+                    ]}
+                  />
+                )}
+                {creativeCount > 0 && (
+                  <View
+                    style={[
+                      styles.progressBarSegment,
+                      {
+                        flex: creativeCount,
+                        backgroundColor: isDark
+                          ? ACTIVITY_COLORS.creative_work.dark
+                          : ACTIVITY_COLORS.creative_work.light,
+                      },
+                    ]}
+                  />
+                )}
+                {adminCount > 0 && (
+                  <View
+                    style={[
+                      styles.progressBarSegment,
+                      {
+                        flex: adminCount,
+                        backgroundColor: isDark
+                          ? ACTIVITY_COLORS.administration.dark
+                          : ACTIVITY_COLORS.administration.light,
+                      },
+                    ]}
+                  />
+                )}
+                {otherCount > 0 && (
+                  <View
+                    style={[
+                      styles.progressBarSegment,
+                      {
+                        flex: otherCount,
+                        backgroundColor: isDark ? ACTIVITY_COLORS.recovery.dark : ACTIVITY_COLORS.recovery.light,
+                      },
+                    ]}
+                  />
+                )}
+              </View>
+            )}
           </View>
 
-          {/* 3D Glassmorphic Task Deck (Cover Flow for Viewing Tasks) */}
+          {/* 3D Glassmorphic Task Deck (untouched component) */}
           <View style={styles.carouselSection}>
             <View style={styles.carouselHeaderRow}>
               <Text style={[styles.sectionSubtitle, { color: theme.secondaryText, fontFamily: FONTS.urbanistSemiBold }]}>
                 3D TASK DECK
               </Text>
               <Text style={[styles.cardCounter, { color: theme.primaryOlive, fontFamily: FONTS.dotoBold }]}>
-                {coverFlowItems.length > 0 ? `${selectedCoverIndex + 1} / ${coverFlowItems.length}` : '0 / 0'}
+                {coverFlowItems.length > 0 ? `${safeCoverIndex + 1} / ${coverFlowItems.length}` : '0 / 0'}
               </Text>
             </View>
 
             <TaskCoverFlow3D
               tasks={coverFlowItems}
-              selectedIndex={selectedCoverIndex}
+              selectedIndex={safeCoverIndex}
               onSelectIndex={setSelectedCoverIndex}
-              activeActivity={coverFlowItems[selectedCoverIndex]?.category || 'deep_work'}
-              activeDuration={coverFlowItems[selectedCoverIndex]?.durationMinutes || 45}
-              taskTitle={coverFlowItems[selectedCoverIndex]?.title || ''}
-              bestTime={coverFlowItems[selectedCoverIndex]?.bestTime}
-              windowLabel={coverFlowItems[selectedCoverIndex]?.windowLabel}
+              activeActivity={coverFlowItems[safeCoverIndex]?.category || 'deep_work'}
+              activeDuration={coverFlowItems[safeCoverIndex]?.durationMinutes || 45}
+              taskTitle={coverFlowItems[safeCoverIndex]?.title || ''}
+              bestTime={coverFlowItems[safeCoverIndex]?.bestTime}
+              windowLabel={coverFlowItems[safeCoverIndex]?.windowLabel}
               showFloatingCorporateBadge={false}
             />
           </View>
 
-          {/* Activity Category Filter Pills */}
+          {/* Filter Pills */}
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
@@ -310,16 +323,23 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
           {/* Tasks List */}
           <View style={styles.tasksListContainer}>
             {filteredTasks.length === 0 ? (
-              <View style={[styles.emptyCard, { backgroundColor: theme.primarySurface, borderColor: theme.border }]}>
+              <TouchableOpacity
+                style={[styles.emptyCard, { backgroundColor: theme.primarySurface, borderColor: theme.border }]}
+                onPress={onAddTask}
+                activeOpacity={0.8}
+              >
                 <Text style={[styles.emptyText, { color: theme.secondaryText, fontFamily: FONTS.urbanistMedium }]}>
-                  No tasks in this category
+                  No tasks in this category · Tap to add one
                 </Text>
-              </View>
+              </TouchableOpacity>
             ) : (
               filteredTasks.map((t) => {
                 const category = (t.taskCategory || t.category || 'deep_work') as CadenceActivity;
                 const spec = ACTIVITY_COLORS[category] || ACTIVITY_COLORS.deep_work;
                 const color = isDark ? spec.dark : spec.light;
+                const localParts = t.scheduledStartTime
+                  ? utcIsoToLocalParts(t.scheduledStartTime, timeZone)
+                  : null;
 
                 return (
                   <View
@@ -333,7 +353,6 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
                       },
                     ]}
                   >
-                    {/* Circular Checkbox */}
                     <TouchableOpacity
                       style={[
                         styles.checkboxCircle,
@@ -350,7 +369,6 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
                       )}
                     </TouchableOpacity>
 
-                    {/* Task Title & Details (Tap to View in 3D) */}
                     <TouchableOpacity
                       style={styles.taskMiddle}
                       onPress={() => setViewingTask(t)}
@@ -377,10 +395,9 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
                       </View>
                     </TouchableOpacity>
 
-                    {/* Right Scheduled Time */}
-                    {t.scheduledStartTime && (
+                    {localParts && (
                       <Text style={[styles.scheduledTimeDoto, { color: theme.text, fontFamily: FONTS.dotoBold }]}>
-                        {t.scheduledStartTime.split('T')[1]?.slice(0, 5) || '09:00'}
+                        {localParts.hhmm}
                       </Text>
                     )}
                   </View>
@@ -390,18 +407,17 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
           </View>
         </ScrollView>
 
-        {/* Floating 4-Tab Bottom Navigation Bar */}
         <CadenceTabBar
           activeTab="Tasks"
           onSelectTab={onNavigateTab || (() => {})}
           onLongPressAi={onLongPressAi}
         />
 
-        {/* 3D Task Detail Inspection Modal */}
         <TaskDetailModal
-          task={viewingTask}
-          visible={Boolean(viewingTask)}
+          task={liveViewingTask}
+          visible={Boolean(liveViewingTask)}
           onClose={() => setViewingTask(null)}
+          onReschedule={handleRescheduleFromDetail}
         />
       </SafeAreaView>
     </View>
@@ -409,9 +425,7 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
 };
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-  },
+  container: { flex: 1 },
   safeArea: {
     flex: 1,
     paddingTop: Platform.OS === 'android' ? (StatusBar.currentHeight || 28) + 8 : 0,
@@ -424,14 +438,8 @@ const styles = StyleSheet.create({
     paddingTop: 12,
     paddingBottom: 8,
   },
-  screenHeading: {
-    fontSize: 32,
-  },
-  topActionsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
+  screenHeading: { fontSize: 32 },
+  topActionsRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   iconBtn: {
     width: 42,
     height: 42,
@@ -440,13 +448,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  plusIcon: {
-    fontSize: 22,
-    lineHeight: 24,
-  },
-  scrollView: {
-    flex: 1,
-  },
+  plusIcon: { fontSize: 22, lineHeight: 24 },
+  scrollView: { flex: 1 },
   scrollContent: {
     paddingHorizontal: 20,
     paddingTop: 14,
@@ -464,13 +467,8 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
     marginBottom: 12,
   },
-  summaryCategory: {
-    fontSize: 17,
-  },
-  summaryTaskCount: {
-    fontSize: 13,
-    marginTop: 2,
-  },
+  summaryCategory: { fontSize: 17 },
+  summaryTaskCount: { fontSize: 13, marginTop: 2 },
   leafCircle: {
     width: 36,
     height: 36,
@@ -478,22 +476,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  leafInnerDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-  },
-  summaryMetricRow: {
-    marginBottom: 14,
-  },
-  percentageDoto: {
-    fontSize: 42,
-    lineHeight: 44,
-  },
-  percentageSubtitle: {
-    fontSize: 13,
-    marginTop: 4,
-  },
+  leafInnerDot: { width: 8, height: 8, borderRadius: 4 },
+  summaryMetricRow: { marginBottom: 14 },
+  percentageDoto: { fontSize: 42, lineHeight: 44 },
+  percentageSubtitle: { fontSize: 13, marginTop: 4 },
   progressBarContainer: {
     height: 6,
     borderRadius: 3,
@@ -501,13 +487,8 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     gap: 2,
   },
-  progressBarSegment: {
-    height: '100%',
-    borderRadius: 2,
-  },
-  carouselSection: {
-    marginBottom: 24,
-  },
+  progressBarSegment: { height: '100%', borderRadius: 2 },
+  carouselSection: { marginBottom: 24 },
   carouselHeaderRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -520,35 +501,23 @@ const styles = StyleSheet.create({
     letterSpacing: 1.2,
     textTransform: 'uppercase',
   },
-  cardCounter: {
-    fontSize: 13,
-  },
-  filtersScrollRow: {
-    gap: 8,
-    marginBottom: 18,
-    paddingVertical: 2,
-  },
+  cardCounter: { fontSize: 13 },
+  filtersScrollRow: { gap: 8, marginBottom: 18, paddingVertical: 2 },
   filterPill: {
     paddingHorizontal: 16,
     paddingVertical: 8,
     borderRadius: 18,
     borderWidth: 1,
   },
-  filterPillText: {
-    fontSize: 13,
-  },
-  tasksListContainer: {
-    gap: 10,
-  },
+  filterPillText: { fontSize: 13 },
+  tasksListContainer: { gap: 10 },
   emptyCard: {
     padding: 24,
     borderRadius: 20,
     borderWidth: 1,
     alignItems: 'center',
   },
-  emptyText: {
-    fontSize: 14,
-  },
+  emptyText: { fontSize: 14 },
   taskCard: {
     borderRadius: 20,
     borderWidth: 1,
@@ -566,64 +535,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  checkMark: {
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  taskMiddle: {
-    flex: 1,
-  },
-  taskTitle: {
-    fontSize: 16,
-    marginBottom: 3,
-  },
-  taskMetaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  categoryDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 3.5,
-  },
-  categoryName: {
-    fontSize: 12,
-  },
-  scheduledTimeDoto: {
-    fontSize: 14,
-  },
-  floatingTabBar: {
-    position: 'absolute',
-    bottom: 22,
-    left: 20,
-    right: 20,
-    height: 64,
-    borderRadius: 32,
-    borderWidth: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-around',
-    paddingHorizontal: 10,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.25,
-    shadowRadius: 20,
-    elevation: 8,
-  },
-  tabItem: {
-    height: 44,
-    paddingHorizontal: 16,
-    borderRadius: 22,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-  },
-  activeTabPill: {
-    paddingHorizontal: 18,
-  },
-  activeTabText: {
-    fontSize: 14,
-  },
+  checkMark: { fontSize: 13, fontWeight: '700' },
+  taskMiddle: { flex: 1 },
+  taskTitle: { fontSize: 16, marginBottom: 3 },
+  taskMetaRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  categoryDot: { width: 7, height: 7, borderRadius: 3.5 },
+  categoryName: { fontSize: 12 },
+  scheduledTimeDoto: { fontSize: 14 },
 });

@@ -15,7 +15,7 @@ export const CalendarHeader: React.FC = () => {
     calendars,
     visibleCalendarIdsAtom,
     isLoading,
-    lastSyncTimestamp,
+    lastSyncError,
     zoomScale,
     setSelectedDate,
     setZoomScale,
@@ -166,6 +166,10 @@ export const CalendarHeader: React.FC = () => {
           );
         })}
       </View>
+
+      {lastSyncError ? (
+        <Text style={{ color: '#FCA5A5', fontSize: 11 }}>{lastSyncError}</Text>
+      ) : null}
     </View>
   );
 };

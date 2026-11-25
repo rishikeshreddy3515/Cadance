@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   StyleSheet,
   View,
@@ -8,13 +8,16 @@ import {
   StatusBar,
   ScrollView,
   ActivityIndicator,
+  Platform,
 } from 'react-native';
 import { useTheme } from '../theme/useTheme';
 import { FONTS } from '../theme/typography';
 import { DotMatrixBackground } from '../components/common/DotMatrixBackground';
 import { useTaskStore } from '../store/useTaskStore';
 import { useEnergyStore } from '../store/useEnergyStore';
+import { useCalendarStore } from '../store/useCalendarStore';
 import { aiScheduler, ReplanResult } from '../services/aiScheduler';
+import { getDeviceTimezone, getLocalTimeParts } from '../utils/timezone';
 
 interface ReplanScreenProps {
   onClose?: () => void;
@@ -31,7 +34,12 @@ export const ReplanScreen: React.FC<ReplanScreenProps> = ({
 }) => {
   const { theme, isDark } = useTheme();
   const { tasks, scheduleTaskToTimeline } = useTaskStore();
-  const { activeRoutineAtom } = useEnergyStore();
+  const { activeRoutineAtom, dailyBiometrics, selectedEnergyBoostOptionsAtom } = useEnergyStore();
+  const calendarEvents = useCalendarStore((s) => s.events);
+
+  // Snapshot tasks/events at open so applying changes never re-triggers the effect
+  const tasksSnapshotRef = useRef(tasks);
+  const eventsSnapshotRef = useRef(calendarEvents);
 
   const [isLoading, setIsLoading] = useState(true);
   const [isApplying, setIsApplying] = useState(false);
@@ -39,25 +47,41 @@ export const ReplanScreen: React.FC<ReplanScreenProps> = ({
 
   useEffect(() => {
     let isMounted = true;
-    setIsLoading(true);
 
     const fetchAiReplan = async () => {
+      const timeZone = getDeviceTimezone();
+      const nowParts = getLocalTimeParts(new Date(), timeZone);
+      const remaining = tasksSnapshotRef.current.filter((t) => !t.isCompleted);
+      const locked = eventsSnapshotRef.current
+        .filter((ev) => !ev.isAllDay && (ev.source === 'google_calendar' || ev.isLocked))
+        .map((ev) => ({
+          id: ev.id,
+          title: ev.title,
+          startTime: ev.startTime,
+          endTime: ev.endTime,
+        }));
+
       try {
-        const remaining = tasks.filter((t) => !t.isCompleted);
         const result = await aiScheduler.getReplan({
           triggerReason: slipReason,
           overdueMinutes,
+          currentDate: nowParts.dateStr,
+          nowMinutes: nowParts.minutesFromMidnight,
+          timeZone,
           routine: activeRoutineAtom,
+          biometrics: dailyBiometrics,
+          boosts: selectedEnergyBoostOptionsAtom,
           remainingSchedule: remaining.map((t) => ({
             id: t.id,
             title: t.title,
-            category: t.taskCategory,
+            category: t.taskCategory || t.category,
             scheduledStartTime: t.scheduledStartTime,
             scheduledEndTime: t.scheduledEndTime,
             durationMinutes: t.durationMinutes || t.estimatedDurationMinutes,
             priority: t.priority,
             isCompleted: t.isCompleted,
           })),
+          lockedEvents: locked,
         });
 
         if (isMounted) {
@@ -76,23 +100,27 @@ export const ReplanScreen: React.FC<ReplanScreenProps> = ({
     return () => {
       isMounted = false;
     };
-  }, [slipReason, overdueMinutes, activeRoutineAtom, tasks]);
+  }, [slipReason, overdueMinutes, activeRoutineAtom, dailyBiometrics, selectedEnergyBoostOptionsAtom]);
 
   const handleApply = async () => {
-    if (replanData && replanData.suggested_changes) {
+    if (replanData && replanData.suggested_changes && replanData.suggested_changes.length > 0) {
       setIsApplying(true);
-      const today = new Date().toISOString().split('T')[0];
-      for (const change of replanData.suggested_changes) {
-        const target = tasks.find(
-          (t) =>
-            t.id === change.taskId ||
-            t.title.toLowerCase().includes(change.title.toLowerCase())
-        );
-        if (target) {
-          await scheduleTaskToTimeline(target.id, `${today}T${change.newStartTime}:00`);
+      const timeZone = getDeviceTimezone();
+      const today = getLocalTimeParts(new Date(), timeZone).dateStr;
+      try {
+        for (const change of replanData.suggested_changes) {
+          const target = tasks.find(
+            (t) =>
+              (change.taskId && t.id === change.taskId) ||
+              t.title.toLowerCase().includes(change.title.toLowerCase())
+          );
+          if (target && change.newStartTime) {
+            await scheduleTaskToTimeline(target.id, today, change.newStartTime.slice(0, 5));
+          }
         }
+      } finally {
+        setIsApplying(false);
       }
-      setIsApplying(false);
     }
     onApplyReplan?.();
     onClose?.();
@@ -131,7 +159,7 @@ export const ReplanScreen: React.FC<ReplanScreenProps> = ({
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
         >
-          {/* Top Alert Banner in peachTint */}
+          {/* Top Alert Banner */}
           <View
             style={[
               styles.alertBanner,
@@ -152,12 +180,12 @@ export const ReplanScreen: React.FC<ReplanScreenProps> = ({
                 style={[
                   styles.alertLabel,
                   {
-                    color: isDark ? theme.tints.peachTint.text : theme.tints.peachTint.text,
+                    color: theme.tints.peachTint.text,
                     fontFamily: FONTS.urbanistRegular,
                   },
                 ]}
               >
-                Running behind
+                Running behind · {replanData?.source === 'ai' ? 'Cadence AI' : 'Offline schedule'}
               </Text>
               <Text
                 style={[
@@ -173,14 +201,12 @@ export const ReplanScreen: React.FC<ReplanScreenProps> = ({
             </View>
           </View>
 
-          {/* Section: Suggested Changes */}
           <View style={styles.sectionHeader}>
             <Text style={[styles.sectionTitle, { color: theme.secondaryText, fontFamily: FONTS.urbanistMedium }]}>
               Suggested changes
             </Text>
           </View>
 
-          {/* Loading State Spinner */}
           {isLoading && (
             <View style={styles.loadingContainer}>
               <ActivityIndicator size="large" color={theme.primaryOlive} />
@@ -190,7 +216,17 @@ export const ReplanScreen: React.FC<ReplanScreenProps> = ({
             </View>
           )}
 
-          {/* Dynamically Rendered Diff Cards from Cadence AI */}
+          {!isLoading && (!replanData?.suggested_changes || replanData.suggested_changes.length === 0) && (
+            <View style={[styles.emptyCard, { backgroundColor: theme.primarySurface, borderColor: theme.border }]}>
+              <Text style={[styles.emptyTitle, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
+                Schedule looks clear
+              </Text>
+              <Text style={[styles.emptySub, { color: theme.secondaryText, fontFamily: FONTS.urbanistRegular }]}>
+                You have no remaining active tasks that need rebalancing right now.
+              </Text>
+            </View>
+          )}
+
           {!isLoading &&
             replanData?.suggested_changes?.map((change, index) => {
               const dotColor =
@@ -204,7 +240,7 @@ export const ReplanScreen: React.FC<ReplanScreenProps> = ({
 
               return (
                 <View
-                  key={`${change.title}-${index}`}
+                  key={`${change.taskId || change.title}-${index}`}
                   style={[
                     styles.diffCard,
                     { backgroundColor: theme.primarySurface, borderColor: theme.border },
@@ -237,22 +273,23 @@ export const ReplanScreen: React.FC<ReplanScreenProps> = ({
             })}
         </ScrollView>
 
-        {/* Bottom Actions */}
         <View style={styles.bottomBar}>
-          <TouchableOpacity
-            style={[styles.applyBtn, { backgroundColor: theme.primaryOlive }]}
-            onPress={handleApply}
-            disabled={isApplying || isLoading}
-            activeOpacity={0.88}
-          >
-            {isApplying ? (
-              <ActivityIndicator size="small" color="#0A0B0D" />
-            ) : (
-              <Text style={[styles.applyBtnText, { fontFamily: FONTS.urbanistBold }]}>
-                Apply replan
-              </Text>
-            )}
-          </TouchableOpacity>
+          {replanData?.suggested_changes && replanData.suggested_changes.length > 0 && (
+            <TouchableOpacity
+              style={[styles.applyBtn, { backgroundColor: theme.primaryOlive }]}
+              onPress={handleApply}
+              disabled={isApplying || isLoading}
+              activeOpacity={0.88}
+            >
+              {isApplying ? (
+                <ActivityIndicator size="small" color="#0A0B0D" />
+              ) : (
+                <Text style={[styles.applyBtnText, { fontFamily: FONTS.urbanistBold }]}>
+                  Apply replan
+                </Text>
+              )}
+            </TouchableOpacity>
+          )}
 
           <TouchableOpacity
             style={[
@@ -273,11 +310,10 @@ export const ReplanScreen: React.FC<ReplanScreenProps> = ({
 };
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-  },
+  container: { flex: 1 },
   safeArea: {
     flex: 1,
+    paddingTop: Platform.OS === 'android' ? (StatusBar.currentHeight || 28) + 8 : 0,
   },
   topNavRow: {
     flexDirection: 'row',
@@ -295,18 +331,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  backArrow: {
-    fontSize: 20,
-  },
-  navTitle: {
-    fontSize: 18,
-  },
-  navCirclePlaceholder: {
-    width: 44,
-  },
-  scrollView: {
-    flex: 1,
-  },
+  backArrow: { fontSize: 20 },
+  navTitle: { fontSize: 18 },
+  navCirclePlaceholder: { width: 44 },
+  scrollView: { flex: 1 },
   scrollContent: {
     paddingHorizontal: 20,
     paddingTop: 14,
@@ -322,27 +350,12 @@ const styles = StyleSheet.create({
     gap: 14,
     marginBottom: 20,
   },
-  alertDot: {
-    width: 14,
-    height: 14,
-    borderRadius: 7,
-  },
-  alertContent: {
-    flex: 1,
-  },
-  alertLabel: {
-    fontSize: 13,
-    marginBottom: 2,
-  },
-  alertTitle: {
-    fontSize: 17,
-  },
-  sectionHeader: {
-    marginBottom: 12,
-  },
-  sectionTitle: {
-    fontSize: 13,
-  },
+  alertDot: { width: 14, height: 14, borderRadius: 7 },
+  alertContent: { flex: 1 },
+  alertLabel: { fontSize: 13, marginBottom: 2 },
+  alertTitle: { fontSize: 17 },
+  sectionHeader: { marginBottom: 12 },
+  sectionTitle: { fontSize: 13 },
   loadingContainer: {
     paddingVertical: 48,
     alignItems: 'center',
@@ -355,6 +368,13 @@ const styles = StyleSheet.create({
     maxWidth: 240,
     lineHeight: 20,
   },
+  emptyCard: {
+    borderRadius: 20,
+    borderWidth: 1,
+    padding: 20,
+  },
+  emptyTitle: { fontSize: 16, marginBottom: 4 },
+  emptySub: { fontSize: 13 },
   diffCard: {
     borderRadius: 22,
     borderWidth: 1,
@@ -368,14 +388,8 @@ const styles = StyleSheet.create({
     gap: 10,
     marginBottom: 10,
   },
-  diffDot: {
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-  },
-  diffTitle: {
-    fontSize: 16,
-  },
+  diffDot: { width: 12, height: 12, borderRadius: 6 },
+  diffTitle: { fontSize: 16 },
   timeDiffRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -383,20 +397,10 @@ const styles = StyleSheet.create({
     marginLeft: 22,
     marginBottom: 4,
   },
-  timeOld: {
-    fontSize: 20,
-    opacity: 0.5,
-  },
-  arrowSym: {
-    fontSize: 16,
-  },
-  timeNew: {
-    fontSize: 20,
-  },
-  diffReason: {
-    fontSize: 13,
-    marginLeft: 22,
-  },
+  timeOld: { fontSize: 20, opacity: 0.5 },
+  arrowSym: { fontSize: 16 },
+  timeNew: { fontSize: 20 },
+  diffReason: { fontSize: 13, marginLeft: 22 },
   bottomBar: {
     position: 'absolute',
     bottom: 24,
@@ -415,10 +419,7 @@ const styles = StyleSheet.create({
     shadowRadius: 8,
     elevation: 4,
   },
-  applyBtnText: {
-    fontSize: 16,
-    color: '#0A0B0D',
-  },
+  applyBtnText: { fontSize: 16, color: '#0A0B0D' },
   keepBtn: {
     height: 54,
     borderRadius: 27,
@@ -426,7 +427,5 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  keepBtnText: {
-    fontSize: 16,
-  },
+  keepBtnText: { fontSize: 16 },
 });

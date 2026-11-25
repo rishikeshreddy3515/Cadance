@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { StyleSheet, View, ActivityIndicator } from 'react-native';
+import { StyleSheet, View, ActivityIndicator, BackHandler } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import * as WebBrowser from 'expo-web-browser';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -18,15 +18,16 @@ import {
   Doto_700Bold,
 } from '@expo-google-fonts/doto';
 
-WebBrowser.maybeCompleteAuthSession();
-
 import { useAuthStore } from './src/store/useAuthStore';
 import { useSystemStore } from './src/store/useSystemStore';
 import { useEnergyStore } from './src/store/useEnergyStore';
 import { useTaskStore } from './src/store/useTaskStore';
+import { useCalendarStore } from './src/store/useCalendarStore';
 import { useTheme } from './src/theme/useTheme';
 import { STORAGE_KEYS, storage } from './src/utils/storage';
 import { NavTab } from './src/navigation/CadenceTabBar';
+import { ErrorBoundary } from './src/components/common/ErrorBoundary';
+import { supabase, getAuthenticatedSupabaseUser } from './src/api/supabaseClient';
 
 // Screens
 import { OnboardingScreen } from './src/screens/OnboardingScreen';
@@ -39,17 +40,22 @@ import { EnergyStatusScreen } from './src/screens/EnergyStatusScreen';
 import { CircadianRhythmScreen } from './src/screens/CircadianRhythmScreen';
 import { ProfileScreen } from './src/screens/ProfileScreen';
 import { AuthScreen } from './src/screens/AuthScreen';
-import { supabase, isSupabaseConfigured } from './src/api/supabaseClient';
 
 // AI Trigger Modal
 import { AskCadenceModal } from './src/components/ai/AskCadenceModal';
 
+WebBrowser.maybeCompleteAuthSession();
+
 export default function App() {
   const { theme, isDark } = useTheme();
-  const { initialize: initializeAuth } = useAuthStore();
-  const { hydrate: hydrateSystem, setCurrentRouteName } = useSystemStore();
-  const { hydrate: hydrateEnergy } = useEnergyStore();
-  const { hydrate: hydrateTasks } = useTaskStore();
+  const initializeAuth = useAuthStore((s) => s.initialize);
+  const authUser = useAuthStore((s) => s.user);
+  const authIsGuest = useAuthStore((s) => s.profile?.isGuest ?? true);
+  const hydrateSystem = useSystemStore((s) => s.hydrate);
+  const setCurrentRouteName = useSystemStore((s) => s.setCurrentRouteName);
+  const hydrateEnergy = useEnergyStore((s) => s.hydrate);
+  const hydrateTasks = useTaskStore((s) => s.hydrate);
+  const hydrateCalendar = useCalendarStore((s) => s.hydrate);
 
   const [fontsLoaded] = useFonts({
     Urbanist_300Light,
@@ -65,69 +71,142 @@ export default function App() {
   const [hasCompletedOnboarding, setHasCompletedOnboarding] = useState<boolean | null>(null);
   const [currentTab, setCurrentTab] = useState<NavTab>('Today');
   const [showCircadianDetail, setShowCircadianDetail] = useState(false);
+  const [showConnectModal, setShowConnectModal] = useState(false);
   const [showNewTaskModal, setShowNewTaskModal] = useState(false);
   const [showReplanModal, setShowReplanModal] = useState(false);
   const [replanReason, setReplanReason] = useState<string | undefined>(undefined);
   const [showAiModal, setShowAiModal] = useState(false);
   const [showAuthModal, setShowAuthModal] = useState(false);
 
+  // Android hardware Back button dismissal across overlay stack
   useEffect(() => {
-    // Hydrate persistent stores
-    hydrateSystem();
-    hydrateEnergy();
-    hydrateTasks();
-
-    // Check onboarding completion from storage & Supabase
-    storage.get<boolean>(STORAGE_KEYS.hasCompletedOnboarding).then((completed) => {
-      setHasCompletedOnboarding(!!completed);
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (showAuthModal) {
+        setShowAuthModal(false);
+        return true;
+      }
+      if (showAiModal) {
+        setShowAiModal(false);
+        return true;
+      }
+      if (showConnectModal) {
+        setShowConnectModal(false);
+        return true;
+      }
+      if (showReplanModal) {
+        setShowReplanModal(false);
+        setReplanReason(undefined);
+        return true;
+      }
+      if (showNewTaskModal) {
+        setShowNewTaskModal(false);
+        return true;
+      }
+      if (currentTab === 'Energy' && showCircadianDetail) {
+        setShowCircadianDetail(false);
+        return true;
+      }
+      if (hasCompletedOnboarding && currentTab !== 'Today') {
+        setCurrentTab('Today');
+        return true;
+      }
+      return false;
     });
+    return () => sub.remove();
+  }, [
+    showAuthModal,
+    showAiModal,
+    showConnectModal,
+    showReplanModal,
+    showNewTaskModal,
+    currentTab,
+    showCircadianDetail,
+    hasCompletedOnboarding,
+  ]);
 
-    if (isSupabaseConfigured()) {
-      supabase.auth.getUser().then(({ data }) => {
-        if (data?.user) {
-          supabase
+  // If deep link or OTP auth finishes in background while Auth overlay is open, sync cleanly
+  useEffect(() => {
+    if (showAuthModal && authUser && !authIsGuest && authUser.id !== 'guest-user-12345') {
+      setShowAuthModal(false);
+      useEnergyStore.getState().fetchRoutine(authUser.id);
+      useEnergyStore.getState().fetchDailyBiometrics();
+      useTaskStore.getState().fetchTasks();
+      useCalendarStore.getState().fetchCalendarData();
+    }
+  }, [showAuthModal, authUser, authIsGuest]);
+
+  useEffect(() => {
+    let isMounted = true;
+    let unsubscribe: (() => void) | undefined;
+
+    const bootApp = async () => {
+      try {
+        // Initialize auth session FIRST to avoid guest/authenticated data races
+        unsubscribe = await initializeAuth();
+
+        await Promise.all([
+          hydrateSystem(),
+          hydrateEnergy(),
+          hydrateTasks(),
+          hydrateCalendar(),
+        ]);
+
+        const localDone = await storage.get<boolean>(STORAGE_KEYS.hasCompletedOnboarding);
+        let finalOnboardingDone = Boolean(localDone);
+
+        const realUser = await getAuthenticatedSupabaseUser();
+        if (realUser) {
+          const { data: profileData } = await supabase
             .from('profiles')
             .select('has_completed_onboarding')
-            .eq('id', data.user.id)
-            .maybeSingle()
-            .then(({ data: profileData }) => {
-              if (profileData && profileData.has_completed_onboarding !== undefined) {
-                const isDone = Boolean(profileData.has_completed_onboarding);
-                setHasCompletedOnboarding(isDone);
-                storage.set(STORAGE_KEYS.hasCompletedOnboarding, isDone);
-              }
-            });
-        }
-      });
-    }
+            .eq('id', realUser.id)
+            .maybeSingle();
 
-    let unsubscribe: (() => void) | undefined;
-    initializeAuth().then((cleanup) => {
-      unsubscribe = cleanup;
-    }).catch(() => {});
+          if (profileData && profileData.has_completed_onboarding !== undefined) {
+            finalOnboardingDone = Boolean(profileData.has_completed_onboarding);
+            await storage.set(STORAGE_KEYS.hasCompletedOnboarding, finalOnboardingDone);
+          }
+        }
+
+        if (isMounted) {
+          setHasCompletedOnboarding(finalOnboardingDone);
+        }
+      } catch {
+        if (isMounted) {
+          setHasCompletedOnboarding(false);
+        }
+      }
+    };
+
+    bootApp();
 
     return () => {
+      isMounted = false;
       if (unsubscribe) {
         unsubscribe();
       }
     };
-  }, [initializeAuth, hydrateSystem, hydrateEnergy, hydrateTasks]);
+  }, [initializeAuth, hydrateSystem, hydrateEnergy, hydrateTasks, hydrateCalendar]);
 
   useEffect(() => {
     if (hasCompletedOnboarding) {
-      if (showNewTaskModal) setCurrentRouteName('NewTask');
+      if (showAuthModal) setCurrentRouteName('Auth');
+      else if (showConnectModal) setCurrentRouteName('Connect');
+      else if (showNewTaskModal) setCurrentRouteName('NewTask');
       else if (showReplanModal) setCurrentRouteName('Replan');
       else if (currentTab === 'Energy' && showCircadianDetail) setCurrentRouteName('CircadianRhythm');
       else setCurrentRouteName(currentTab);
     } else {
-      setCurrentRouteName('Connect');
+      setCurrentRouteName('Onboarding');
     }
   }, [
     hasCompletedOnboarding,
     currentTab,
     showCircadianDetail,
+    showConnectModal,
     showNewTaskModal,
     showReplanModal,
+    showAuthModal,
     setCurrentRouteName,
   ]);
 
@@ -137,6 +216,7 @@ export default function App() {
     useEnergyStore.getState().fetchRoutine();
     useEnergyStore.getState().fetchDailyBiometrics();
     useTaskStore.getState().fetchTasks();
+    useCalendarStore.getState().fetchCalendarData();
   };
 
   const handleResetOnboarding = () => {
@@ -144,6 +224,7 @@ export default function App() {
     setHasCompletedOnboarding(false);
     setCurrentTab('Today');
     setShowCircadianDetail(false);
+    setShowConnectModal(false);
     setShowNewTaskModal(false);
     setShowReplanModal(false);
   };
@@ -153,6 +234,11 @@ export default function App() {
       setShowCircadianDetail(false);
     }
     setCurrentTab(tab);
+  };
+
+  const handleOpenEnergyCurve = () => {
+    setCurrentTab('Energy');
+    setShowCircadianDetail(true);
   };
 
   if (!fontsLoaded || hasCompletedOnboarding === null) {
@@ -165,115 +251,162 @@ export default function App() {
   }
 
   return (
-    <GestureHandlerRootView style={[styles.rootContainer, { backgroundColor: theme.background }]}>
-      <BottomSheetModalProvider>
-        <StatusBar style={isDark ? 'light' : 'dark'} />
+    <ErrorBoundary>
+      <GestureHandlerRootView style={[styles.rootContainer, { backgroundColor: theme.background }]}>
+        <BottomSheetModalProvider>
+          <StatusBar style={isDark ? 'light' : 'dark'} />
 
-        {!hasCompletedOnboarding ? (
-          <OnboardingScreen onComplete={handleFinishOnboarding} />
-        ) : (
-          <View style={styles.appContainer}>
-            {/* Screen 2: Today Dashboard */}
-            {currentTab === 'Today' && (
-              <TodayScreen
-                onNavigateTab={handleTabChange}
-                onAddTask={() => setShowNewTaskModal(true)}
-                onReplan={() => setShowReplanModal(true)}
-                onViewTasks={() => handleTabChange('Tasks')}
-                onResetOnboarding={handleResetOnboarding}
-                onLongPressAi={() => setShowAiModal(true)}
-              />
-            )}
-
-            {/* Screen 6: Tasks & Backlog */}
-            {currentTab === 'Tasks' && (
-              <TasksScreen
-                onAddTask={() => setShowNewTaskModal(true)}
-                onNavigateTab={handleTabChange}
-                onLongPressAi={() => setShowAiModal(true)}
-              />
-            )}
-
-            {/* Screen 7: Circadian Rhythm Detail (Primary Energy Screen matching LifeStack Image 2) */}
-            {currentTab === 'Energy' && (
-              <CircadianRhythmScreen
-                onBack={() => handleTabChange('Today')}
-                onNavigateTab={handleTabChange}
-                onLongPressAi={() => setShowAiModal(true)}
-              />
-            )}
-
-            {/* Screen 8: Profile & Circadian Customization */}
-            {currentTab === 'Profile' && (
-              <ProfileScreen
-                onNavigateTab={handleTabChange}
-                onLongPressAi={() => setShowAiModal(true)}
+          {!hasCompletedOnboarding ? (
+            <View style={styles.appContainer}>
+              <OnboardingScreen
+                onComplete={handleFinishOnboarding}
                 onOpenAuth={() => setShowAuthModal(true)}
-                onResetOnboarding={handleResetOnboarding}
               />
-            )}
-
-            {/* Screen 3: New Task Modal */}
-            {showNewTaskModal && (
-              <View style={StyleSheet.absoluteFill}>
-                <NewTaskScreen
-                  onClose={() => setShowNewTaskModal(false)}
-                  onScheduled={() => {
-                    setShowNewTaskModal(false);
+              {showAuthModal && (
+                <View style={StyleSheet.absoluteFill}>
+                  <AuthScreen
+                    onAuthSuccess={(completed) => {
+                      setShowAuthModal(false);
+                      setHasCompletedOnboarding(completed);
+                      useEnergyStore.getState().fetchRoutine();
+                      useEnergyStore.getState().fetchDailyBiometrics();
+                      useTaskStore.getState().fetchTasks();
+                      useCalendarStore.getState().fetchCalendarData();
+                      if (completed) {
+                        setCurrentTab('Today');
+                      }
+                    }}
+                    onClose={() => setShowAuthModal(false)}
+                  />
+                </View>
+              )}
+            </View>
+          ) : (
+            <View style={styles.appContainer}>
+              {/* Screen 2: Today Dashboard */}
+              {currentTab === 'Today' && (
+                <TodayScreen
+                  onNavigateTab={handleTabChange}
+                  onOpenEnergyCurve={handleOpenEnergyCurve}
+                  onOpenConnect={() => setShowConnectModal(true)}
+                  onAddTask={() => setShowNewTaskModal(true)}
+                  onReplan={(reason) => {
+                    setReplanReason(reason);
+                    setShowReplanModal(true);
                   }}
+                  onViewTasks={() => handleTabChange('Tasks')}
+                  onResetOnboarding={handleResetOnboarding}
+                  onLongPressAi={() => setShowAiModal(true)}
                 />
-              </View>
-            )}
+              )}
 
-            {/* Screen 4: AI Replan Modal */}
-            {showReplanModal && (
-              <View style={StyleSheet.absoluteFill}>
-                <ReplanScreen
-                  slipReason={replanReason || 'Design review ran 30 min over'}
-                  onClose={() => {
-                    setShowReplanModal(false);
-                    setReplanReason(undefined);
-                  }}
-                  onApplyReplan={() => {
-                    setShowReplanModal(false);
-                    setReplanReason(undefined);
-                  }}
+              {/* Screen 6: Tasks & Backlog */}
+              {currentTab === 'Tasks' && (
+                <TasksScreen
+                  onAddTask={() => setShowNewTaskModal(true)}
+                  onNavigateTab={handleTabChange}
+                  onLongPressAi={() => setShowAiModal(true)}
                 />
-              </View>
-            )}
+              )}
 
-            {/* Ask Cadence AI Bottom Sheet Modal */}
-            <AskCadenceModal
-              visible={showAiModal}
-              onClose={() => setShowAiModal(false)}
-              onReplanRequested={(reason) => {
-                setReplanReason(reason);
-                setShowReplanModal(true);
-              }}
-            />
-
-            {/* Auth Modal Overlay */}
-            {showAuthModal && (
-              <View style={StyleSheet.absoluteFill}>
-                <AuthScreen
-                  onAuthSuccess={(completed) => {
-                    setShowAuthModal(false);
-                    setHasCompletedOnboarding(completed);
-                    useEnergyStore.getState().fetchRoutine();
-                    useEnergyStore.getState().fetchDailyBiometrics();
-                    useTaskStore.getState().fetchTasks();
-                    if (completed) {
-                      setCurrentTab('Today');
-                    }
-                  }}
-                  onClose={() => setShowAuthModal(false)}
+              {/* Screen 7: Energy Status & Circadian Wave Detail */}
+              {currentTab === 'Energy' && !showCircadianDetail && (
+                <EnergyStatusScreen
+                  onOpenCircadianRhythm={() => setShowCircadianDetail(true)}
+                  onNavigateTab={handleTabChange}
+                  onLongPressAi={() => setShowAiModal(true)}
                 />
-              </View>
-            )}
-          </View>
-        )}
-      </BottomSheetModalProvider>
-    </GestureHandlerRootView>
+              )}
+
+              {currentTab === 'Energy' && showCircadianDetail && (
+                <CircadianRhythmScreen
+                  onBack={() => setShowCircadianDetail(false)}
+                  onNavigateTab={handleTabChange}
+                  onLongPressAi={() => setShowAiModal(true)}
+                />
+              )}
+
+              {/* Screen 8: Profile & Circadian Customization */}
+              {currentTab === 'Profile' && (
+                <ProfileScreen
+                  onNavigateTab={handleTabChange}
+                  onLongPressAi={() => setShowAiModal(true)}
+                  onOpenAuth={() => setShowAuthModal(true)}
+                  onOpenConnect={() => setShowConnectModal(true)}
+                  onResetOnboarding={handleResetOnboarding}
+                />
+              )}
+
+              {/* Device Connections Overlay */}
+              {showConnectModal && (
+                <View style={StyleSheet.absoluteFill}>
+                  <ConnectScreen onComplete={() => setShowConnectModal(false)} />
+                </View>
+              )}
+
+              {/* Screen 3: New Task Modal */}
+              {showNewTaskModal && (
+                <View style={StyleSheet.absoluteFill}>
+                  <NewTaskScreen
+                    onClose={() => setShowNewTaskModal(false)}
+                    onScheduled={() => {
+                      setShowNewTaskModal(false);
+                    }}
+                  />
+                </View>
+              )}
+
+              {/* Screen 4: AI Replan Modal */}
+              {showReplanModal && (
+                <View style={StyleSheet.absoluteFill}>
+                  <ReplanScreen
+                    slipReason={replanReason || 'Schedule running 30 min behind'}
+                    onClose={() => {
+                      setShowReplanModal(false);
+                      setReplanReason(undefined);
+                    }}
+                    onApplyReplan={() => {
+                      setShowReplanModal(false);
+                      setReplanReason(undefined);
+                    }}
+                  />
+                </View>
+              )}
+
+              {/* Ask Cadence AI Bottom Sheet Modal */}
+              <AskCadenceModal
+                visible={showAiModal}
+                onClose={() => setShowAiModal(false)}
+                onReplanRequested={(reason) => {
+                  setReplanReason(reason);
+                  setShowReplanModal(true);
+                }}
+              />
+
+              {/* Auth Modal Overlay */}
+              {showAuthModal && (
+                <View style={StyleSheet.absoluteFill}>
+                  <AuthScreen
+                    onAuthSuccess={(completed) => {
+                      setShowAuthModal(false);
+                      setHasCompletedOnboarding(completed);
+                      useEnergyStore.getState().fetchRoutine();
+                      useEnergyStore.getState().fetchDailyBiometrics();
+                      useTaskStore.getState().fetchTasks();
+                      useCalendarStore.getState().fetchCalendarData();
+                      if (completed) {
+                        setCurrentTab('Today');
+                      }
+                    }}
+                    onClose={() => setShowAuthModal(false)}
+                  />
+                </View>
+              )}
+            </View>
+          )}
+        </BottomSheetModalProvider>
+      </GestureHandlerRootView>
+    </ErrorBoundary>
   );
 }
 

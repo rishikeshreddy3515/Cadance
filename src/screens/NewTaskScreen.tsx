@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   StyleSheet,
   View,
@@ -8,16 +8,21 @@ import {
   SafeAreaView,
   StatusBar,
   ScrollView,
+  KeyboardAvoidingView,
   ActivityIndicator,
   Platform,
 } from 'react-native';
 import { useTheme } from '../theme/useTheme';
 import { FONTS } from '../theme/typography';
-import { CadenceActivity, ACTIVITY_COLORS } from '../theme/colors';
+import { CadenceActivity } from '../theme/colors';
 import { DotMatrixBackground } from '../components/common/DotMatrixBackground';
 import { useTaskStore } from '../store/useTaskStore';
 import { useEnergyStore } from '../store/useEnergyStore';
+import { useCalendarStore } from '../store/useCalendarStore';
 import { aiScheduler, BestSlotResult } from '../services/aiScheduler';
+import { calculateCircadianPhases } from '../engine/circadianEngine';
+import { getDeviceTimezone, getLocalTimeParts } from '../utils/timezone';
+import type { TaskPriority } from '../types/task';
 
 interface NewTaskScreenProps {
   onClose?: () => void;
@@ -30,61 +35,150 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
 }) => {
   const { theme, isDark } = useTheme();
   const { tasks, createTask, scheduleTaskToTimeline } = useTaskStore();
-  const { activeRoutineAtom } = useEnergyStore();
+  const { activeRoutineAtom, dailyBiometrics, selectedEnergyBoostOptionsAtom } = useEnergyStore();
+  const calendarEvents = useCalendarStore((s) => s.events);
 
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [selectedActivity, setSelectedActivity] = useState<CadenceActivity>('deep_work');
   const [durationMinutes, setDurationMinutes] = useState(45);
-  const [priority, setPriority] = useState<'low' | 'medium' | 'high'>('high');
+  const [priority, setPriority] = useState<TaskPriority>('high');
   const [customTime, setCustomTime] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [isAiFetching, setIsAiFetching] = useState(false);
 
-  // AI-generated Best Slot state
-  const [bestSlot, setBestSlot] = useState<BestSlotResult>({
-    suggested_start_time: '09:10',
-    reason: 'Inside morning peak focus window',
-  });
-  const [isLoadingBestSlot, setIsLoadingBestSlot] = useState(false);
+  const timeZone = getDeviceTimezone();
+  const phases = useMemo(() => calculateCircadianPhases(activeRoutineAtom), [activeRoutineAtom]);
 
-  // Debounced Cadence AI call whenever duration or activity changes
+  // Combine tasks and calendar events as occupied context
+  const occupiedSlots = useMemo(() => {
+    return [
+      ...tasks
+        .filter((t) => !t.isCompleted && t.scheduledStartTime)
+        .map((t) => ({
+          title: t.title,
+          startTime: t.scheduledStartTime,
+          endTime: t.scheduledEndTime,
+          durationMinutes: t.durationMinutes || t.estimatedDurationMinutes,
+          isCompleted: t.isCompleted,
+          category: t.taskCategory,
+        })),
+      ...calendarEvents
+        .filter((ev) => !ev.isAllDay)
+        .map((ev) => ({
+          title: ev.title,
+          startTime: ev.startTime,
+          endTime: ev.endTime,
+        })),
+    ];
+  }, [tasks, calendarEvents]);
+
+  // Instant 0-latency deterministic circadian slot
+  const deterministicSlot = useMemo<BestSlotResult>(() => {
+    const nowParts = getLocalTimeParts(new Date(), timeZone);
+    return aiScheduler.getDeterministicBestSlot({
+      taskTitle: title.trim() || 'Task',
+      category: selectedActivity,
+      durationMinutes,
+      currentDate: nowParts.dateStr,
+      nowMinutes: nowParts.minutesFromMidnight,
+      timeZone,
+      routine: activeRoutineAtom,
+      biometrics: dailyBiometrics,
+      boosts: selectedEnergyBoostOptionsAtom,
+      existingTasks: occupiedSlots,
+    });
+  }, [
+    selectedActivity,
+    durationMinutes,
+    activeRoutineAtom,
+    dailyBiometrics,
+    selectedEnergyBoostOptionsAtom,
+    occupiedSlots,
+    timeZone,
+    title,
+  ]);
+
+  const [aiOverrideSlot, setAiOverrideSlot] = useState<BestSlotResult | null>(null);
+
+  // Debounced AI enhancement triggered ONLY when activity or duration changes (never burns quota on keystrokes)
   useEffect(() => {
     let isMounted = true;
-    setIsLoadingBestSlot(true);
-
     const timer = setTimeout(async () => {
+      if (!isMounted) return;
+      setIsAiFetching(true);
       try {
-        const today = new Date().toISOString().split('T')[0];
+        const nowParts = getLocalTimeParts(new Date(), timeZone);
         const result = await aiScheduler.getBestSlot({
-          taskTitle: title.trim() || 'Task',
+          taskTitle: title.trim() || `${selectedActivity.replace('_', ' ')} block`,
           category: selectedActivity,
           durationMinutes,
-          currentDate: today,
+          currentDate: nowParts.dateStr,
+          nowMinutes: nowParts.minutesFromMidnight,
+          timeZone,
           routine: activeRoutineAtom,
-          existingTasks: tasks.map((t) => ({
-            title: t.title,
-            startTime: t.scheduledStartTime,
-            endTime: t.scheduledEndTime,
-            category: t.taskCategory,
-          })),
+          biometrics: dailyBiometrics,
+          boosts: selectedEnergyBoostOptionsAtom,
+          existingTasks: occupiedSlots,
         });
-
-        if (isMounted) {
-          setBestSlot(result);
-          setIsLoadingBestSlot(false);
+        if (isMounted && result.source === 'ai') {
+          setAiOverrideSlot(result);
+        } else if (isMounted) {
+          setAiOverrideSlot(null);
         }
       } catch {
         if (isMounted) {
-          setIsLoadingBestSlot(false);
+          setAiOverrideSlot(null);
+        }
+      } finally {
+        if (isMounted) {
+          setIsAiFetching(false);
         }
       }
-    }, 400);
+    }, 650);
 
     return () => {
       isMounted = false;
       clearTimeout(timer);
     };
-  }, [selectedActivity, durationMinutes, title, activeRoutineAtom, tasks]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedActivity, durationMinutes, activeRoutineAtom]);
+
+  const activeBestSlot = aiOverrideSlot || deterministicSlot;
+  const chosenTime = customTime || activeBestSlot.suggested_start_time || '09:00';
+
+  const handleManualAiRefresh = async () => {
+    setIsAiFetching(true);
+    try {
+      const nowParts = getLocalTimeParts(new Date(), timeZone);
+      const res = await aiScheduler.getBestSlot({
+        taskTitle: title.trim() || `${selectedActivity.replace('_', ' ')} block`,
+        category: selectedActivity,
+        durationMinutes,
+        currentDate: nowParts.dateStr,
+        nowMinutes: nowParts.minutesFromMidnight,
+        timeZone,
+        routine: activeRoutineAtom,
+        biometrics: dailyBiometrics,
+        boosts: selectedEnergyBoostOptionsAtom,
+        existingTasks: occupiedSlots,
+      });
+      setAiOverrideSlot(res);
+      setCustomTime('');
+    } finally {
+      setIsAiFetching(false);
+    }
+  };
+
+  const quickTimePresets = useMemo(
+    () => [
+      { label: `Peak (${phases.morningPeakFocus.start})`, time: phases.morningPeakFocus.start },
+      { label: `Slump (${phases.postprandialDip.start})`, time: phases.postprandialDip.start },
+      { label: `2nd Wind (${phases.afternoonPeak.start})`, time: phases.afternoonPeak.start },
+    ],
+    [phases]
+  );
 
   const activities: { key: CadenceActivity; label: string; tintBg: string; tintBorder: string; tintText: string }[] = [
     { key: 'deep_work', label: 'Deep work', tintBg: '#18302A', tintBorder: '#38E1B0', tintText: '#38E1B0' },
@@ -101,31 +195,41 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
 
   const handleScheduleTask = async (useAiSlot: boolean = true) => {
     const finalTitle = title.trim();
-    if (!finalTitle) return;
+    if (!finalTitle) {
+      setFormError('Please enter a task title first.');
+      return;
+    }
 
+    setFormError(null);
     setIsSubmitting(true);
     try {
+      const today = getLocalTimeParts(new Date(), timeZone).dateStr;
       const task = await createTask({
         title: finalTitle,
         description: description.trim() || undefined,
         priority,
-        requiredEnergy: selectedActivity === 'deep_work' ? 'high' : 'medium',
+        requiredEnergy:
+          selectedActivity === 'deep_work' || selectedActivity === 'learning'
+            ? 'high'
+            : selectedActivity === 'recovery' || selectedActivity === 'administration'
+            ? 'low'
+            : 'medium',
         estimatedDurationMinutes: durationMinutes,
+        durationMinutes,
         taskCategory: selectedActivity,
+        dueDate: today,
         labelIds: [],
+        source: activeBestSlot.source === 'ai' && useAiSlot && !customTime ? 'ai' : 'manual',
       });
 
       if (useAiSlot) {
-        const today = new Date().toISOString().split('T')[0];
-        const slotTime = customTime || bestSlot.suggested_start_time || '09:10';
-        await scheduleTaskToTimeline(task.id, `${today}T${slotTime}:00`);
+        await scheduleTaskToTimeline(task.id, today, chosenTime);
       }
 
       onScheduled?.(finalTitle);
       onClose?.();
-    } catch (e) {
-      console.warn('Error creating/scheduling task:', e);
-      onClose?.();
+    } catch (e: any) {
+      setFormError(e?.message || 'Unable to save task. Please try again.');
     } finally {
       setIsSubmitting(false);
     }
@@ -137,7 +241,7 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
       <DotMatrixBackground />
 
       <SafeAreaView style={styles.safeArea}>
-        {/* Top Header: CADENCE, New Task, Close */}
+        {/* Top Header */}
         <View style={styles.topNavRow}>
           <View>
             <Text style={[styles.brandLabel, { color: theme.secondaryText, fontFamily: FONTS.urbanistSemiBold }]}>
@@ -149,6 +253,8 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
           </View>
 
           <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel="Close new task screen"
             style={[
               styles.circleBtn,
               { backgroundColor: isDark ? 'rgba(29, 36, 26, 0.8)' : theme.primarySurface, borderColor: theme.border },
@@ -162,12 +268,22 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
           </TouchableOpacity>
         </View>
 
-        <ScrollView
-          style={styles.scrollView}
-          contentContainerStyle={styles.scrollContent}
-          showsVerticalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
+        <KeyboardAvoidingView
+          style={{ flex: 1 }}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         >
+          <ScrollView
+            style={styles.scrollView}
+            contentContainerStyle={styles.scrollContent}
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+          >
+          {formError && (
+            <View style={styles.errorBanner}>
+              <Text style={styles.errorText}>{formError}</Text>
+            </View>
+          )}
+
           {/* 1. Task Title Input */}
           <View style={styles.section}>
             <Text style={[styles.fieldLabel, { color: theme.secondaryText, fontFamily: FONTS.urbanistSemiBold }]}>
@@ -183,15 +299,12 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
               ]}
             >
               <TextInput
-                style={[
-                  styles.titleInput,
-                  {
-                    color: theme.text,
-                    fontFamily: FONTS.urbanistMedium,
-                  },
-                ]}
+                style={[styles.titleInput, { color: theme.text, fontFamily: FONTS.urbanistMedium }]}
                 value={title}
-                onChangeText={setTitle}
+                onChangeText={(t) => {
+                  setTitle(t);
+                  if (formError) setFormError(null);
+                }}
                 placeholder="e.g. Write product spec, review budget..."
                 placeholderTextColor={theme.secondaryText}
                 autoFocus
@@ -214,13 +327,7 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
               ]}
             >
               <TextInput
-                style={[
-                  styles.descriptionInput,
-                  {
-                    color: theme.text,
-                    fontFamily: FONTS.urbanistRegular,
-                  },
-                ]}
+                style={[styles.descriptionInput, { color: theme.text, fontFamily: FONTS.urbanistRegular }]}
                 value={description}
                 onChangeText={setDescription}
                 placeholder="Add subtasks, links, or context..."
@@ -252,23 +359,28 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
                       {
                         backgroundColor: isSelected
                           ? '#38E1B0'
-                          : isDark ? act.tintBg : '#EAE6DD',
+                          : isDark
+                          ? act.tintBg
+                          : '#EAE6DD',
                         borderColor: isSelected
                           ? '#38E1B0'
-                          : isDark ? act.tintBorder : '#D8D4CA',
+                          : isDark
+                          ? act.tintBorder
+                          : '#D8D4CA',
                         borderWidth: 1,
                       },
                     ]}
-                    onPress={() => setSelectedActivity(act.key)}
+                    onPress={() => {
+                      setSelectedActivity(act.key);
+                      setCustomTime('');
+                    }}
                     activeOpacity={0.8}
                   >
                     <Text
                       style={[
                         styles.activityPillText,
                         {
-                          color: isSelected
-                            ? '#0B2B26'
-                            : isDark ? act.tintText : '#4D5348',
+                          color: isSelected ? '#0B2B26' : isDark ? act.tintText : '#4D5348',
                           fontFamily: isSelected ? FONTS.urbanistBold : FONTS.urbanistMedium,
                         },
                       ]}
@@ -303,7 +415,9 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
                       {
                         backgroundColor: isSelected
                           ? theme.primaryOlive
-                          : isDark ? 'rgba(24, 30, 22, 0.8)' : theme.primarySurface,
+                          : isDark
+                          ? 'rgba(24, 30, 22, 0.8)'
+                          : theme.primarySurface,
                         borderColor: isSelected ? theme.primaryOlive : theme.border,
                       },
                     ]}
@@ -327,15 +441,22 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
             </View>
           </View>
 
-          {/* 5. Priority Selector */}
+          {/* 5. Priority Selector (includes Urgent) */}
           <View style={styles.section}>
             <Text style={[styles.fieldLabel, { color: theme.secondaryText, fontFamily: FONTS.urbanistSemiBold }]}>
               PRIORITY
             </Text>
             <View style={styles.priorityRow}>
-              {(['low', 'medium', 'high'] as const).map((p) => {
+              {(['low', 'medium', 'high', 'urgent'] as const).map((p) => {
                 const isSelected = priority === p;
-                const pColor = p === 'high' ? '#F87171' : p === 'medium' ? '#F2CC68' : '#38E1B0';
+                const pColor =
+                  p === 'urgent'
+                    ? '#EF4444'
+                    : p === 'high'
+                    ? '#F87171'
+                    : p === 'medium'
+                    ? '#F2CC68'
+                    : '#38E1B0';
                 return (
                   <TouchableOpacity
                     key={p}
@@ -343,8 +464,12 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
                       styles.priorityBtn,
                       {
                         backgroundColor: isSelected
-                          ? (isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(0, 0, 0, 0.08)')
-                          : (isDark ? 'rgba(24, 30, 22, 0.6)' : theme.primarySurface),
+                          ? isDark
+                            ? 'rgba(255, 255, 255, 0.12)'
+                            : 'rgba(0, 0, 0, 0.08)'
+                          : isDark
+                          ? 'rgba(24, 30, 22, 0.6)'
+                          : theme.primarySurface,
                         borderColor: isSelected ? pColor : theme.border,
                       },
                     ]}
@@ -370,7 +495,7 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
             </View>
           </View>
 
-          {/* 6. AI Recommended Best Slot Card */}
+          {/* 6. Recommended Best Slot Card */}
           <View
             style={[
               styles.aiSlotCard,
@@ -383,56 +508,111 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
             <View style={styles.aiCardHeaderRow}>
               <View style={styles.aiCardLeft}>
                 <View style={styles.aiTagBadge}>
-                  <Text style={styles.aiTagText}>✨ AI CHRONOBIOLOGY</Text>
+                  <Text style={styles.aiTagText}>
+                    {activeBestSlot.source === 'ai'
+                      ? '✨ CADENCE AI CHRONOBIOLOGY'
+                      : '🧭 CIRCADIAN ENGINE (OFFLINE)'}
+                  </Text>
                 </View>
                 <Text style={[styles.aiCardTitle, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
-                  Best Slot Today
+                  {customTime ? 'Custom Selected Time' : 'Best Slot Today'}
                 </Text>
               </View>
 
-              {isLoadingBestSlot ? (
+              {isAiFetching ? (
                 <ActivityIndicator size="small" color={theme.primaryOlive} />
               ) : (
                 <Text style={[styles.aiTimeBadge, { color: theme.primaryOlive, fontFamily: FONTS.dotoBold }]}>
-                  {bestSlot.suggested_start_time || '09:10'}
+                  {chosenTime}
                 </Text>
               )}
             </View>
 
             <Text style={[styles.aiReasonText, { color: theme.secondaryText, fontFamily: FONTS.urbanistRegular }]}>
-              {isLoadingBestSlot ? 'Consulting Cadence AI chronobiology engine...' : bestSlot.reason}
+              {isAiFetching
+                ? 'Consulting Cadence AI chronobiology engine...'
+                : customTime
+                ? `Manually scheduled at ${customTime}`
+                : activeBestSlot.reason}
             </Text>
+
+            {/* Quick window override pills + AI Refresh */}
+            <View style={styles.timePresetRow}>
+              {quickTimePresets.map((preset) => {
+                const isCustomMatch = customTime === preset.time;
+                return (
+                  <TouchableOpacity
+                    key={preset.label}
+                    style={[
+                      styles.timePresetChip,
+                      {
+                        backgroundColor: isCustomMatch ? theme.primaryOlive : theme.secondarySurface,
+                        borderColor: isCustomMatch ? theme.primaryOlive : theme.border,
+                      },
+                    ]}
+                    onPress={() => setCustomTime(isCustomMatch ? '' : preset.time)}
+                    activeOpacity={0.8}
+                  >
+                    <Text
+                      style={[
+                        styles.timePresetText,
+                        { color: isCustomMatch ? '#0A0B0D' : theme.secondaryText },
+                      ]}
+                    >
+                      {preset.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+
+              <TouchableOpacity
+                style={[
+                  styles.timePresetChip,
+                  { backgroundColor: theme.secondarySurface, borderColor: theme.primaryOlive },
+                ]}
+                onPress={handleManualAiRefresh}
+                activeOpacity={0.8}
+              >
+                <Text style={[styles.timePresetText, { color: theme.primaryOlive }]}>
+                  ✨ Best Auto
+                </Text>
+              </TouchableOpacity>
+            </View>
           </View>
 
           {/* 7. Action CTA Buttons */}
           <View style={styles.actionButtonsCol}>
             <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel={`Schedule task for ${chosenTime}`}
               style={[
                 styles.primaryCtaBtn,
                 { backgroundColor: theme.primaryOlive },
                 (!title.trim() || isSubmitting) && styles.btnDisabled,
               ]}
               onPress={() => handleScheduleTask(true)}
-              disabled={!title.trim() || isSubmitting}
+              disabled={isSubmitting}
               activeOpacity={0.85}
             >
               {isSubmitting ? (
                 <ActivityIndicator color="#0A0B0D" />
               ) : (
                 <Text style={[styles.primaryCtaText, { fontFamily: FONTS.urbanistBold }]}>
-                  Schedule for {bestSlot.suggested_start_time || '09:10'}
+                  Schedule for {chosenTime}
                 </Text>
               )}
             </TouchableOpacity>
 
             <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel="Save task to backlog unscheduled"
               style={[
                 styles.secondaryCtaBtn,
                 { borderColor: theme.border, backgroundColor: theme.primarySurface },
                 (!title.trim() || isSubmitting) && styles.btnDisabled,
               ]}
               onPress={() => handleScheduleTask(false)}
-              disabled={!title.trim() || isSubmitting}
+              disabled={isSubmitting}
               activeOpacity={0.85}
             >
               <Text style={[styles.secondaryCtaText, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
@@ -440,16 +620,15 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
               </Text>
             </TouchableOpacity>
           </View>
-        </ScrollView>
+          </ScrollView>
+        </KeyboardAvoidingView>
       </SafeAreaView>
     </View>
   );
 };
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-  },
+  container: { flex: 1 },
   safeArea: {
     flex: 1,
     paddingTop: Platform.OS === 'android' ? (StatusBar.currentHeight || 28) + 8 : 0,
@@ -462,14 +641,8 @@ const styles = StyleSheet.create({
     paddingTop: 10,
     paddingBottom: 16,
   },
-  brandLabel: {
-    fontSize: 12,
-    letterSpacing: 1.6,
-  },
-  navTitle: {
-    fontSize: 24,
-    marginTop: 2,
-  },
+  brandLabel: { fontSize: 12, letterSpacing: 1.6 },
+  navTitle: { fontSize: 24, marginTop: 2 },
   circleBtn: {
     width: 38,
     height: 38,
@@ -478,33 +651,25 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  closeIcon: {
-    fontSize: 15,
+  closeIcon: { fontSize: 15 },
+  scrollView: { flex: 1 },
+  scrollContent: { paddingHorizontal: 20, paddingBottom: 40 },
+  errorBanner: {
+    backgroundColor: '#7F1D1D',
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 14,
   },
-  scrollView: {
-    flex: 1,
-  },
-  scrollContent: {
-    paddingHorizontal: 20,
-    paddingBottom: 40,
-  },
-  section: {
-    marginBottom: 20,
-  },
+  errorText: { color: '#FECACA', fontSize: 13 },
+  section: { marginBottom: 20 },
   sectionHeaderRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     marginBottom: 8,
   },
-  fieldLabel: {
-    fontSize: 12,
-    letterSpacing: 1.2,
-    marginBottom: 8,
-  },
-  durationHighlight: {
-    fontSize: 14,
-  },
+  fieldLabel: { fontSize: 12, letterSpacing: 1.2, marginBottom: 8 },
+  durationHighlight: { fontSize: 14 },
   inputWrapper: {
     borderRadius: 16,
     borderWidth: 1,
@@ -519,30 +684,12 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     minHeight: 88,
   },
-  titleInput: {
-    fontSize: 16,
-  },
-  descriptionInput: {
-    fontSize: 14,
-    lineHeight: 20,
-  },
-  activitiesRow: {
-    gap: 8,
-    paddingVertical: 4,
-  },
-  activityPill: {
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 20,
-  },
-  activityPillText: {
-    fontSize: 13,
-  },
-  durationChipsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
+  titleInput: { fontSize: 16 },
+  descriptionInput: { fontSize: 14, lineHeight: 20 },
+  activitiesRow: { gap: 8, paddingVertical: 4 },
+  activityPill: { paddingHorizontal: 16, paddingVertical: 10, borderRadius: 20 },
+  activityPillText: { fontSize: 13 },
+  durationChipsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   durationChip: {
     paddingHorizontal: 16,
     paddingVertical: 10,
@@ -551,31 +698,20 @@ const styles = StyleSheet.create({
     minWidth: 54,
     alignItems: 'center',
   },
-  durationChipText: {
-    fontSize: 13,
-  },
-  priorityRow: {
-    flexDirection: 'row',
-    gap: 10,
-  },
+  durationChipText: { fontSize: 13 },
+  priorityRow: { flexDirection: 'row', gap: 8 },
   priorityBtn: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
+    gap: 6,
     paddingVertical: 12,
     borderRadius: 14,
     borderWidth: 1,
   },
-  priorityDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-  },
-  priorityText: {
-    fontSize: 13,
-  },
+  priorityDot: { width: 8, height: 8, borderRadius: 4 },
+  priorityText: { fontSize: 12 },
   aiSlotCard: {
     borderRadius: 20,
     borderWidth: 1.5,
@@ -588,31 +724,33 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
     marginBottom: 8,
   },
-  aiCardLeft: {
-    flex: 1,
-  },
-  aiTagBadge: {
-    marginBottom: 4,
-  },
+  aiCardLeft: { flex: 1 },
+  aiTagBadge: { marginBottom: 4 },
   aiTagText: {
     fontSize: 10.5,
     fontWeight: '700',
     color: '#38E1B0',
     letterSpacing: 1.2,
   },
-  aiCardTitle: {
-    fontSize: 16,
+  aiCardTitle: { fontSize: 16 },
+  aiTimeBadge: { fontSize: 24 },
+  aiReasonText: { fontSize: 13, lineHeight: 18, marginBottom: 12 },
+  timePresetRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
   },
-  aiTimeBadge: {
-    fontSize: 24,
+  timePresetChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 10,
+    borderWidth: 1,
   },
-  aiReasonText: {
-    fontSize: 13,
-    lineHeight: 18,
+  timePresetText: {
+    fontSize: 11,
+    fontWeight: '600',
   },
-  actionButtonsCol: {
-    gap: 12,
-  },
+  actionButtonsCol: { gap: 12 },
   primaryCtaBtn: {
     height: 54,
     borderRadius: 27,
@@ -624,11 +762,7 @@ const styles = StyleSheet.create({
     shadowRadius: 8,
     elevation: 4,
   },
-  primaryCtaText: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: '#0A0B0D',
-  },
+  primaryCtaText: { fontSize: 16, fontWeight: '700', color: '#0A0B0D' },
   secondaryCtaBtn: {
     height: 48,
     borderRadius: 24,
@@ -636,10 +770,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  secondaryCtaText: {
-    fontSize: 14,
-  },
-  btnDisabled: {
-    opacity: 0.5,
-  },
+  secondaryCtaText: { fontSize: 14 },
+  btnDisabled: { opacity: 0.5 },
 });

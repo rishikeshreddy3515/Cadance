@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState, useMemo } from 'react';
 import {
   StyleSheet,
   View,
@@ -7,6 +7,7 @@ import {
   SafeAreaView,
   StatusBar,
   ScrollView,
+  Platform,
 } from 'react-native';
 import { useTheme } from '../theme/useTheme';
 import { FONTS } from '../theme/typography';
@@ -14,6 +15,12 @@ import { DotMatrixBackground } from '../components/common/DotMatrixBackground';
 import { TickGauge } from '../components/common/TickGauge';
 import { useEnergyStore } from '../store/useEnergyStore';
 import { CadenceTabBar, NavTab } from '../navigation/CadenceTabBar';
+import {
+  getDeviceTimezone,
+  getLocalTimeParts,
+  parseHHMM,
+} from '../utils/timezone';
+import { getHealthConnectStatus } from '../services/healthConnect';
 
 interface EnergyStatusScreenProps {
   onOpenCircadianRhythm?: () => void;
@@ -37,31 +44,58 @@ export const EnergyStatusScreen: React.FC<EnergyStatusScreenProps> = ({
   const scoreInfo = currentEnergyScoreSelector();
   const phases = circadianPhaseSelector();
 
-  const [liveTimeString, setLiveTimeString] = React.useState(() => {
-    const d = new Date();
-    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-  });
+  const [nowParts, setNowParts] = useState(() =>
+    getLocalTimeParts(new Date(), getDeviceTimezone())
+  );
 
-  React.useEffect(() => {
+  useEffect(() => {
     const timer = setInterval(() => {
-      const d = new Date();
-      setLiveTimeString(`${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`);
+      setNowParts(getLocalTimeParts(new Date(), getDeviceTimezone()));
     }, 5000);
     return () => clearInterval(timer);
   }, []);
 
-  const sleepHours = dailyBiometrics?.sleepHours || 7.2;
-  const sleepH = Math.floor(sleepHours);
-  const sleepM = Math.round((sleepHours - sleepH) * 60);
+  const isMeasured = dailyBiometrics?.source === 'measured';
+  const sleepHours = isMeasured ? dailyBiometrics.sleepHours : null;
+  const hrvValue = isMeasured ? dailyBiometrics.hrvMs : null;
+  const restingHrValue = isMeasured ? dailyBiometrics.restingHrBpm : null;
+  const readinessValue =
+    isMeasured && typeof dailyBiometrics.readinessScore === 'number'
+      ? dailyBiometrics.readinessScore
+      : scoreInfo.score;
 
-  const hrvValue = dailyBiometrics?.hrvMs || 64;
-  const restingHrValue = dailyBiometrics?.restingHrBpm || 64;
-  const readinessValue = dailyBiometrics?.readinessScore || 82;
+  const sleepH = sleepHours !== null ? Math.floor(sleepHours) : null;
+  const sleepM =
+    sleepHours !== null && sleepH !== null ? Math.round((sleepHours - sleepH) * 60) : null;
 
-  const caffeineTime = activeRoutineAtom?.caffeineCutoff || '14:00';
-  const windDownTime = activeRoutineAtom?.windDownTime || '21:30';
+  const caffeineTime = (
+    activeRoutineAtom?.caffeineCutoff ||
+    activeRoutineAtom?.caffeine_cutoff ||
+    '14:00'
+  ).substring(0, 5);
+  const windDownTime = (
+    activeRoutineAtom?.windDownTime ||
+    activeRoutineAtom?.wind_down_time ||
+    '21:30'
+  ).substring(0, 5);
   const peakStart = phases?.morningPeakFocus?.start || '08:30';
   const peakEnd = phases?.morningPeakFocus?.end || '11:00';
+
+  const caffeineCountdown = useMemo(() => {
+    const cutoff = parseHHMM(caffeineTime, '14:00');
+    const cutoffMin = cutoff.hour * 60 + cutoff.minute;
+    const diff = cutoffMin - nowParts.minutesFromMidnight;
+    if (diff <= 0) {
+      return { passed: true, hours: 0, mins: 0 };
+    }
+    return {
+      passed: false,
+      hours: Math.floor(diff / 60),
+      mins: diff % 60,
+    };
+  }, [caffeineTime, nowParts.minutesFromMidnight]);
+
+  const hcStatus = getHealthConnectStatus();
 
   return (
     <View style={[styles.container, { backgroundColor: theme.background }]}>
@@ -98,11 +132,11 @@ export const EnergyStatusScreen: React.FC<EnergyStatusScreenProps> = ({
               Energy status
             </Text>
             <Text style={[styles.nowText, { color: theme.secondaryText, fontFamily: FONTS.urbanistMedium }]}>
-              Now <Text style={{ fontFamily: FONTS.dotoBold, color: theme.text }}>{liveTimeString}</Text>
+              Now <Text style={{ fontFamily: FONTS.dotoBold, color: theme.text }}>{nowParts.hhmm}</Text>
             </Text>
           </View>
 
-          {/* Top Status Pill: tealTint with 'Peak 08:30 - 11:00' */}
+          {/* Top Status Pill */}
           <TouchableOpacity
             style={[
               styles.statusPill,
@@ -132,18 +166,23 @@ export const EnergyStatusScreen: React.FC<EnergyStatusScreenProps> = ({
             onPress={onOpenCircadianRhythm}
             activeOpacity={0.9}
           >
-            {/* Flanking Metrics and Ring Row */}
             <View style={styles.gaugeWithFlanksRow}>
               {/* Left Flank: Sleep */}
               <View style={styles.flankColumn}>
                 <Text style={[styles.flankLabel, { color: theme.secondaryText, fontFamily: FONTS.urbanistMedium }]}>
                   Sleep
                 </Text>
-                <Text style={[styles.flankValue, { color: theme.text }]}>
-                  <Text style={{ fontFamily: FONTS.dotoBold }}>{sleepH}</Text>
-                  <Text style={{ fontFamily: FONTS.urbanistMedium }}>h </Text>
-                  <Text style={{ fontFamily: FONTS.dotoBold }}>{String(sleepM).padStart(2, '0')}</Text>
-                </Text>
+                {sleepH !== null && sleepM !== null ? (
+                  <Text style={[styles.flankValue, { color: theme.text }]}>
+                    <Text style={{ fontFamily: FONTS.dotoBold }}>{sleepH}</Text>
+                    <Text style={{ fontFamily: FONTS.urbanistMedium }}>h </Text>
+                    <Text style={{ fontFamily: FONTS.dotoBold }}>{String(sleepM).padStart(2, '0')}</Text>
+                  </Text>
+                ) : (
+                  <Text style={[styles.flankValue, { color: theme.secondaryText, fontFamily: FONTS.dotoBold }]}>
+                    --
+                  </Text>
+                )}
               </View>
 
               {/* Center 240x240 Ring */}
@@ -154,13 +193,12 @@ export const EnergyStatusScreen: React.FC<EnergyStatusScreenProps> = ({
                   totalTicks={48}
                   needleColor={theme.primaryOlive}
                 />
-                {/* Center Content Inside Ring */}
                 <View style={styles.ringCenterContent} pointerEvents="none">
                   <Text style={[styles.centerMetricValue, { color: theme.text, fontFamily: FONTS.dotoBold }]}>
                     {readinessValue}
                   </Text>
                   <Text style={[styles.centerMetricLabel, { color: theme.secondaryText, fontFamily: FONTS.urbanistMedium }]}>
-                    Readiness
+                    {isMeasured ? 'Readiness' : 'Energy est.'}
                   </Text>
                 </View>
               </View>
@@ -170,14 +208,36 @@ export const EnergyStatusScreen: React.FC<EnergyStatusScreenProps> = ({
                 <Text style={[styles.flankLabel, { color: theme.secondaryText, fontFamily: FONTS.urbanistMedium }]}>
                   HRV
                 </Text>
-                <Text style={[styles.flankValue, { color: theme.text }]}>
-                  <Text style={{ fontFamily: FONTS.dotoBold }}>{hrvValue}</Text>
-                  <Text style={{ fontFamily: FONTS.urbanistMedium }}> ms</Text>
-                </Text>
+                {hrvValue !== null ? (
+                  <Text style={[styles.flankValue, { color: theme.text }]}>
+                    <Text style={{ fontFamily: FONTS.dotoBold }}>{hrvValue}</Text>
+                    <Text style={{ fontFamily: FONTS.urbanistMedium }}> ms</Text>
+                  </Text>
+                ) : (
+                  <Text style={[styles.flankValue, { color: theme.secondaryText, fontFamily: FONTS.dotoBold }]}>
+                    --
+                  </Text>
+                )}
               </View>
             </View>
 
-            {/* Sub-Ring Timestamps: Now and Wind-down */}
+            {/* Honest source note when biometrics are unavailable */}
+            {!isMeasured && (
+              <View
+                style={[
+                  styles.biometricNoticePill,
+                  { backgroundColor: theme.secondarySurface, borderColor: theme.border },
+                ]}
+              >
+                <Text style={[styles.biometricNoticeText, { color: theme.secondaryText, fontFamily: FONTS.urbanistMedium }]}>
+                  {hcStatus.available
+                    ? 'Sync Health Connect for wearable telemetry · Showing rhythm model'
+                    : 'Using rhythm model · Biometrics require Android dev build'}
+                </Text>
+              </View>
+            )}
+
+            {/* Sub-Ring Timestamps: Live Now and Wind-down */}
             <View style={styles.subRingTimeRow}>
               <View
                 style={[
@@ -189,7 +249,7 @@ export const EnergyStatusScreen: React.FC<EnergyStatusScreenProps> = ({
                   Now{' '}
                 </Text>
                 <Text style={[styles.subTimeValue, { color: theme.text, fontFamily: FONTS.dotoBold }]}>
-                  10:20
+                  {nowParts.hhmm}
                 </Text>
               </View>
 
@@ -211,7 +271,7 @@ export const EnergyStatusScreen: React.FC<EnergyStatusScreenProps> = ({
 
           {/* Bottom Metric Cards */}
           <View style={styles.bottomCardsContainer}>
-            {/* Card 1: Resting HR */}
+            {/* Card 1: Resting HR (Honest state) */}
             <View
               style={[
                 styles.metricCard,
@@ -225,17 +285,25 @@ export const EnergyStatusScreen: React.FC<EnergyStatusScreenProps> = ({
                 <Text style={[styles.metricCardTitle, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
                   Resting HR
                 </Text>
-                <Text style={[styles.metricCardVal, { color: theme.text }]}>
-                  <Text style={{ fontFamily: FONTS.dotoBold, fontSize: 20 }}>{restingHrValue}</Text>
-                  <Text style={{ fontFamily: FONTS.urbanistMedium, fontSize: 14 }}> bpm</Text>
-                </Text>
+                {restingHrValue !== null ? (
+                  <Text style={[styles.metricCardVal, { color: theme.text }]}>
+                    <Text style={{ fontFamily: FONTS.dotoBold, fontSize: 20 }}>{restingHrValue}</Text>
+                    <Text style={{ fontFamily: FONTS.urbanistMedium, fontSize: 14 }}> bpm</Text>
+                  </Text>
+                ) : (
+                  <Text style={[styles.metricCardVal, { color: theme.secondaryText, fontFamily: FONTS.dotoBold, fontSize: 18 }]}>
+                    -- bpm
+                  </Text>
+                )}
               </View>
               <Text style={[styles.metricCardSubtitle, { color: theme.secondaryText, fontFamily: FONTS.urbanistRegular }]}>
-                Within your range
+                {restingHrValue !== null
+                  ? 'Measured from Health Connect'
+                  : dailyBiometrics?.statusReason || 'No heart rate sensor connected'}
               </Text>
             </View>
 
-            {/* Card 2: Caffeine Cutoff (peachTint) */}
+            {/* Card 2: Caffeine Cutoff (Live Countdown) */}
             <View
               style={[
                 styles.metricCard,
@@ -250,7 +318,7 @@ export const EnergyStatusScreen: React.FC<EnergyStatusScreenProps> = ({
                   style={[
                     styles.metricCardTitle,
                     {
-                      color: isDark ? theme.tints.peachTint.text : theme.tints.peachTint.text,
+                      color: theme.tints.peachTint.text,
                       fontFamily: FONTS.urbanistSemiBold,
                     },
                   ]}
@@ -261,7 +329,7 @@ export const EnergyStatusScreen: React.FC<EnergyStatusScreenProps> = ({
                   style={[
                     styles.metricCardVal,
                     {
-                      color: isDark ? theme.tints.peachTint.text : theme.tints.peachTint.text,
+                      color: theme.tints.peachTint.text,
                       fontFamily: FONTS.dotoBold,
                       fontSize: 20,
                     },
@@ -274,19 +342,46 @@ export const EnergyStatusScreen: React.FC<EnergyStatusScreenProps> = ({
                 style={[
                   styles.metricCardSubtitle,
                   {
-                    color: isDark ? 'rgba(235, 177, 149, 0.8)' : 'rgba(110, 62, 44, 0.8)',
+                    color: isDark ? 'rgba(235, 177, 149, 0.85)' : 'rgba(110, 62, 44, 0.85)',
                     fontFamily: FONTS.urbanistRegular,
                   },
                 ]}
               >
-                in <Text style={{ fontFamily: FONTS.dotoBold }}>3</Text>h{' '}
-                <Text style={{ fontFamily: FONTS.dotoBold }}>40</Text>m
+                {caffeineCountdown.passed ? (
+                  'Cutoff passed · Switch to decaf/water'
+                ) : (
+                  <>
+                    in <Text style={{ fontFamily: FONTS.dotoBold }}>{caffeineCountdown.hours}</Text>h{' '}
+                    <Text style={{ fontFamily: FONTS.dotoBold }}>{caffeineCountdown.mins}</Text>m
+                  </>
+                )}
               </Text>
             </View>
+
+            {/* Tap to inspect interactive circadian curve */}
+            <TouchableOpacity
+              style={[
+                styles.metricCard,
+                { backgroundColor: theme.primarySurface, borderColor: theme.border },
+              ]}
+              onPress={onOpenCircadianRhythm}
+              activeOpacity={0.8}
+            >
+              <View style={styles.metricCardHeader}>
+                <Text style={[styles.metricCardTitle, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
+                  24h Circadian Curve
+                </Text>
+                <Text style={{ color: theme.primaryOlive, fontFamily: FONTS.urbanistBold, fontSize: 14 }}>
+                  Explore →
+                </Text>
+              </View>
+              <Text style={[styles.metricCardSubtitle, { color: theme.secondaryText, fontFamily: FONTS.urbanistRegular }]}>
+                View key focus, slump & wind-down windows
+              </Text>
+            </TouchableOpacity>
           </View>
         </ScrollView>
 
-        {/* Floating 4-Tab Bottom Navigation Bar */}
         <CadenceTabBar
           activeTab="Energy"
           onSelectTab={onNavigateTab || (() => {})}
@@ -298,11 +393,10 @@ export const EnergyStatusScreen: React.FC<EnergyStatusScreenProps> = ({
 };
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-  },
+  container: { flex: 1 },
   safeArea: {
     flex: 1,
+    paddingTop: Platform.OS === 'android' ? (StatusBar.currentHeight || 28) + 8 : 0,
   },
   topHeader: {
     flexDirection: 'row',
@@ -312,12 +406,8 @@ const styles = StyleSheet.create({
     paddingTop: 12,
     paddingBottom: 6,
   },
-  topHeaderSide: {
-    width: 40,
-  },
-  screenHeaderTitle: {
-    fontSize: 18,
-  },
+  topHeaderSide: { width: 40 },
+  screenHeaderTitle: { fontSize: 18 },
   themeToggleBtn: {
     width: 40,
     height: 40,
@@ -326,9 +416,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  scrollView: {
-    flex: 1,
-  },
+  scrollView: { flex: 1 },
   scrollContent: {
     paddingHorizontal: 20,
     paddingTop: 12,
@@ -340,12 +428,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 16,
   },
-  sectionHeading: {
-    fontSize: 16,
-  },
-  nowText: {
-    fontSize: 13,
-  },
+  sectionHeading: { fontSize: 16 },
+  nowText: { fontSize: 13 },
   statusPill: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -362,15 +446,9 @@ const styles = StyleSheet.create({
     borderRadius: 4,
     marginRight: 8,
   },
-  pillTitle: {
-    fontSize: 14,
-  },
-  pillTime: {
-    fontSize: 14,
-  },
-  pillArrow: {
-    fontSize: 14,
-  },
+  pillTitle: { fontSize: 14 },
+  pillTime: { fontSize: 14 },
+  pillArrow: { fontSize: 14 },
   centerGaugeBlock: {
     alignItems: 'center',
     marginBottom: 24,
@@ -385,15 +463,10 @@ const styles = StyleSheet.create({
   flankColumn: {
     alignItems: 'center',
     justifyContent: 'center',
-    width: 60,
+    width: 64,
   },
-  flankLabel: {
-    fontSize: 12,
-    marginBottom: 4,
-  },
-  flankValue: {
-    fontSize: 16,
-  },
+  flankLabel: { fontSize: 12, marginBottom: 4 },
+  flankValue: { fontSize: 16 },
   ringContainer: {
     width: 240,
     height: 240,
@@ -406,18 +479,23 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  centerMetricValue: {
-    fontSize: 60,
-    lineHeight: 64,
+  centerMetricValue: { fontSize: 60, lineHeight: 64 },
+  centerMetricLabel: { fontSize: 13, marginTop: 2 },
+  biometricNoticePill: {
+    marginTop: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 12,
+    borderWidth: 1,
   },
-  centerMetricLabel: {
-    fontSize: 14,
-    marginTop: 2,
+  biometricNoticeText: {
+    fontSize: 11,
+    textAlign: 'center',
   },
   subRingTimeRow: {
     flexDirection: 'row',
     gap: 12,
-    marginTop: 16,
+    marginTop: 14,
   },
   subTimePill: {
     flexDirection: 'row',
@@ -427,15 +505,9 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     borderWidth: 1,
   },
-  subTimeLabel: {
-    fontSize: 12,
-  },
-  subTimeValue: {
-    fontSize: 12,
-  },
-  bottomCardsContainer: {
-    gap: 12,
-  },
+  subTimeLabel: { fontSize: 12 },
+  subTimeValue: { fontSize: 12 },
+  bottomCardsContainer: { gap: 12 },
   metricCard: {
     borderRadius: 20,
     borderWidth: 1,
@@ -448,47 +520,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 4,
   },
-  metricCardTitle: {
-    fontSize: 16,
-  },
-  metricCardVal: {
-    fontSize: 16,
-  },
-  metricCardSubtitle: {
-    fontSize: 13,
-  },
-  floatingTabBar: {
-    position: 'absolute',
-    bottom: 22,
-    left: 20,
-    right: 20,
-    height: 64,
-    borderRadius: 32,
-    borderWidth: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-around',
-    paddingHorizontal: 10,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.25,
-    shadowRadius: 20,
-    elevation: 8,
-  },
-  tabItem: {
-    height: 44,
-    paddingHorizontal: 16,
-    borderRadius: 22,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-  },
-  activeTabPill: {
-    paddingHorizontal: 18,
-  },
-  activeTabText: {
-    fontSize: 14,
-  },
+  metricCardTitle: { fontSize: 16 },
+  metricCardVal: { fontSize: 16 },
+  metricCardSubtitle: { fontSize: 13 },
 });
-

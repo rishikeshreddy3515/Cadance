@@ -12,174 +12,173 @@ import {
 } from '@shopify/react-native-skia';
 import { useTheme } from '../../theme/useTheme';
 import { FONTS } from '../../theme/typography';
-import { RoutineModel } from '../../types/energy';
+import { RoutineModel, BoostOption, DailyBiometrics } from '../../types/energy';
+import {
+  energy,
+  normalizeRoutineProfile,
+  sampleEnergyWavePoints,
+} from '../../engine/circadianEngine';
+import { decimalHourToTime, getDeviceTimezone, getLocalTimeParts } from '../../utils/timezone';
 
 interface CircadianWaveProps {
-  currentHour?: number; // e.g. 11.3 for 11:18
+  currentHour?: number;
   routine?: RoutineModel;
-  height?: number; // default 190
+  boosts?: BoostOption[];
+  biometrics?: DailyBiometrics | null;
+  height?: number;
 }
 
-function timeToDecimalHour(timeStr: string): number {
-  if (!timeStr) return 6.5;
-  const parts = timeStr.split(':').map(Number);
-  return (parts[0] || 0) + (parts[1] || 0) / 60;
-}
-
-function evalCubicBezier(p0: number, cp1: number, cp2: number, p1: number, t: number): number {
-  const u = 1 - t;
-  return (
-    u * u * u * p0 +
-    3 * u * u * t * cp1 +
-    3 * u * t * t * cp2 +
-    t * t * t * p1
-  );
-}
+const DEFAULT_FALLBACK_ROUTINE: RoutineModel = {
+  id: 'routine-wave-default',
+  wakeTime: '06:30',
+  sleepTime: '22:30',
+  chronotype: 'MODERATE',
+};
 
 export const CircadianWave: React.FC<CircadianWaveProps> = ({
   currentHour: propCurrentHour,
   routine,
+  boosts = [],
+  biometrics = null,
   height = 190,
 }) => {
   const { theme, isDark } = useTheme();
   const [width, setWidth] = useState(340);
 
-  // Dynamic real-time device clock state
-  const [liveHour, setLiveHour] = useState(() => {
-    const d = new Date();
-    return d.getHours() + d.getMinutes() / 60;
-  });
-
-  const [liveTimeString, setLiveTimeString] = useState(() => {
-    const d = new Date();
-    const h = String(d.getHours()).padStart(2, '0');
-    const m = String(d.getMinutes()).padStart(2, '0');
-    return `${h}:${m}`;
+  const [liveClock, setLiveClock] = useState(() => {
+    const parts = getLocalTimeParts(new Date(), getDeviceTimezone());
+    return { hour: parts.decimalHour, timeStr: parts.hhmm };
   });
 
   useEffect(() => {
     const timer = setInterval(() => {
-      const d = new Date();
-      setLiveHour(d.getHours() + d.getMinutes() / 60);
-      const h = String(d.getHours()).padStart(2, '0');
-      const m = String(d.getMinutes()).padStart(2, '0');
-      setLiveTimeString(`${h}:${m}`);
-    }, 15000); // refresh every 15s
+      const parts = getLocalTimeParts(new Date(), getDeviceTimezone());
+      setLiveClock({ hour: parts.decimalHour, timeStr: parts.hhmm });
+    }, 15000);
 
     return () => clearInterval(timer);
   }, []);
 
-  const activeHour = propCurrentHour !== undefined ? propCurrentHour : liveHour;
-
+  const activeHour = propCurrentHour !== undefined ? propCurrentHour : liveClock.hour;
   const displayTime = useMemo(() => {
     if (propCurrentHour !== undefined) {
-      const h = Math.floor(propCurrentHour);
-      const m = Math.round((propCurrentHour - h) * 60);
-      return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+      return decimalHourToTime(propCurrentHour);
     }
-    return liveTimeString;
-  }, [propCurrentHour, liveTimeString]);
+    return liveClock.timeStr;
+  }, [propCurrentHour, liveClock.timeStr]);
 
   const startHour = 6;
   const endHour = 22;
-  const totalHours = endHour - startHour; // 16 hours
+  const totalHours = endHour - startHour;
   const pad = 16;
   const usableW = Math.max(width - pad * 2, 100);
-
-  const getX = (hour: number) => pad + ((hour - startHour) / totalHours) * usableW;
+  const axisY = height - 36;
 
   const onLayout = (e: LayoutChangeEvent) => {
     const w = e.nativeEvent.layout.width;
     if (w > 0) setWidth(w);
   };
 
-  // Dynamic routine-based key anchors
-  const wakeH = timeToDecimalHour(routine?.wakeTime || '06:30');
-  const sleepH = timeToDecimalHour(routine?.sleepTime || '22:30');
+  const activeRoutine = routine || DEFAULT_FALLBACK_ROUTINE;
 
-  // Peak window: +2.0h to +4.5h after wake
-  const peakStart = wakeH + 2.0;
-  const peakEnd = wakeH + 4.5;
-  const peakLeft = getX(peakStart);
-  const peakRight = getX(peakEnd);
+  // Shaded peak and slump rectangles derived from the unified engine phases
+  const { peakLeft, peakWidth, slumpLeft, slumpWidth } = useMemo(() => {
+    const toX = (hour: number) => pad + ((hour - startHour) / totalHours) * usableW;
+    const windows = normalizeRoutineProfile(activeRoutine);
 
-  // Slump window: +6.5h to +9.0h after wake
-  const slumpStart = wakeH + 6.5;
-  const slumpEnd = wakeH + 9.0;
-  const slumpLeft = getX(slumpStart);
-  const slumpRight = getX(slumpEnd);
+    const clampStartEnd = (s: number, e: number) => {
+      const sClamped = Math.max(startHour, Math.min(endHour, s));
+      const eClamped = e >= s ? Math.max(sClamped, Math.min(endHour, e)) : endHour;
+      const left = toX(sClamped);
+      const wRect = Math.max(4, toX(eClamped) - left);
+      return { left, wRect };
+    };
 
-  const axisY = height - 36;
+    const pRect = clampStartEnd(windows.peakStart, windows.peakEnd);
+    const sRect = clampStartEnd(windows.slumpStart, windows.slumpEnd);
 
-  // Key wave control points based on the user's specific routine
+    return {
+      peakLeft: pRect.left,
+      peakWidth: pRect.wRect,
+      slumpLeft: sRect.left,
+      slumpWidth: sRect.wRect,
+    };
+  }, [activeRoutine, startHour, endHour, totalHours, usableW, pad]);
+
+  // Smooth Skia wave path evaluated directly from energy(t, profile)
   const { wavePath, fillPath, nowPoint } = useMemo(() => {
-    const hPeak1 = wakeH + 3.0; // Morning Peak
-    const hDip = wakeH + 7.5;   // Afternoon Slump
-    const hPeak2 = Math.min(20.0, sleepH - 4.5); // Second Wind
-    const hEnd = Math.min(22.0, timeToDecimalHour(routine?.windDownTime || '21:30'));
+    const toX = (hour: number) => pad + ((hour - startHour) / totalHours) * usableW;
+    const scoreToY = (score: number) => {
+      const topMargin = 26;
+      const bottomMargin = axisY - 12;
+      const normalized = Math.max(0, Math.min(100, score)) / 100;
+      return bottomMargin - normalized * (bottomMargin - topMargin);
+    };
 
-    const p0 = { x: getX(Math.max(6.0, wakeH - 0.5)), y: axisY - 26 };
-    const pPeak1 = { x: getX(hPeak1), y: 32 };
-    const pDip = { x: getX(hDip), y: axisY - 20 };
-    const pPeak2 = { x: getX(hPeak2), y: 48 };
-    const pEnd = { x: getX(hEnd), y: axisY - 14 };
+    const sampled = sampleEnergyWavePoints(
+      activeRoutine,
+      startHour,
+      endHour,
+      65,
+      boosts,
+      biometrics
+    );
 
-    // Segment 1: p0 to pPeak1 (Rise to morning peak)
-    const cp1a = { x: p0.x + (pPeak1.x - p0.x) * 0.45, y: p0.y };
-    const cp1b = { x: pPeak1.x - (pPeak1.x - p0.x) * 0.45, y: pPeak1.y };
+    const pts = sampled.map((pt) => ({
+      x: toX(pt.hour),
+      y: scoreToY(pt.score),
+    }));
 
-    // Segment 2: pPeak1 to pDip (Fall into postprandial dip)
-    const cp2a = { x: pPeak1.x + (pDip.x - pPeak1.x) * 0.45, y: pPeak1.y };
-    const cp2b = { x: pDip.x - (pDip.x - pPeak1.x) * 0.45, y: pDip.y };
+    let waveSvg = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const curr = pts[i];
+      const next = pts[i + 1];
+      const midX = (curr.x + next.x) / 2;
+      waveSvg += ` C ${midX.toFixed(1)} ${curr.y.toFixed(1)}, ${midX.toFixed(1)} ${next.y.toFixed(1)}, ${next.x.toFixed(1)} ${next.y.toFixed(1)}`;
+    }
 
-    // Segment 3: pDip to pPeak2 (Second wind afternoon surge)
-    const cp3a = { x: pDip.x + (pPeak2.x - pDip.x) * 0.45, y: pDip.y };
-    const cp3b = { x: pPeak2.x - (pPeak2.x - pDip.x) * 0.45, y: pPeak2.y };
-
-    // Segment 4: pPeak2 to pEnd (Descent into wind-down)
-    const cp4a = { x: pPeak2.x + (pEnd.x - pPeak2.x) * 0.45, y: pPeak2.y };
-    const cp4b = { x: pEnd.x - (pEnd.x - pPeak2.x) * 0.45, y: pEnd.y };
-
-    const waveSvg = `M ${p0.x.toFixed(1)} ${p0.y.toFixed(1)} C ${cp1a.x.toFixed(1)} ${cp1a.y.toFixed(1)}, ${cp1b.x.toFixed(1)} ${cp1b.y.toFixed(1)}, ${pPeak1.x.toFixed(1)} ${pPeak1.y.toFixed(1)} C ${cp2a.x.toFixed(1)} ${cp2a.y.toFixed(1)}, ${cp2b.x.toFixed(1)} ${cp2b.y.toFixed(1)}, ${pDip.x.toFixed(1)} ${pDip.y.toFixed(1)} C ${cp3a.x.toFixed(1)} ${cp3a.y.toFixed(1)}, ${cp3b.x.toFixed(1)} ${cp3b.y.toFixed(1)}, ${pPeak2.x.toFixed(1)} ${pPeak2.y.toFixed(1)} C ${cp4a.x.toFixed(1)} ${cp4a.y.toFixed(1)}, ${cp4b.x.toFixed(1)} ${cp4b.y.toFixed(1)}, ${pEnd.x.toFixed(1)} ${pEnd.y.toFixed(1)}`;
-
-    const fillSvg = `M ${p0.x.toFixed(1)} ${axisY.toFixed(1)} L ${p0.x.toFixed(1)} ${p0.y.toFixed(1)} C ${cp1a.x.toFixed(1)} ${cp1a.y.toFixed(1)}, ${cp1b.x.toFixed(1)} ${cp1b.y.toFixed(1)}, ${pPeak1.x.toFixed(1)} ${pPeak1.y.toFixed(1)} C ${cp2a.x.toFixed(1)} ${cp2a.y.toFixed(1)}, ${cp2b.x.toFixed(1)} ${cp2b.y.toFixed(1)}, ${pDip.x.toFixed(1)} ${pDip.y.toFixed(1)} C ${cp3a.x.toFixed(1)} ${cp3a.y.toFixed(1)}, ${cp3b.x.toFixed(1)} ${cp3b.y.toFixed(1)}, ${pPeak2.x.toFixed(1)} ${pPeak2.y.toFixed(1)} C ${cp4a.x.toFixed(1)} ${cp4a.y.toFixed(1)}, ${cp4b.x.toFixed(1)} ${cp4b.y.toFixed(1)}, ${pEnd.x.toFixed(1)} ${pEnd.y.toFixed(1)} L ${pEnd.x.toFixed(1)} ${axisY.toFixed(1)} Z`;
+    const fillSvg =
+      `M ${pts[0].x.toFixed(1)} ${axisY.toFixed(1)} L ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)} ` +
+      waveSvg.replace(/^M\s+[\d.]+\s+[\d.]+\s*/, '') +
+      ` L ${pts[pts.length - 1].x.toFixed(1)} ${axisY.toFixed(1)} Z`;
 
     const p = Skia.Path.MakeFromSVGString(waveSvg) || Skia.Path.Make();
     const fill = Skia.Path.MakeFromSVGString(fillSvg) || Skia.Path.Make();
 
-    // Exact Bezier evaluation of Now Y coordinate across the 4 segments
-    const clampedH = Math.max(6.0, Math.min(22.0, activeHour));
-    let nowY = axisY - 20;
-
-    if (clampedH <= hPeak1) {
-      const t = Math.max(0, Math.min(1, (clampedH - 6.0) / Math.max(0.1, hPeak1 - 6.0)));
-      nowY = evalCubicBezier(p0.y, cp1a.y, cp1b.y, pPeak1.y, t);
-    } else if (clampedH <= hDip) {
-      const t = Math.max(0, Math.min(1, (clampedH - hPeak1) / Math.max(0.1, hDip - hPeak1)));
-      nowY = evalCubicBezier(pPeak1.y, cp2a.y, cp2b.y, pDip.y, t);
-    } else if (clampedH <= hPeak2) {
-      const t = Math.max(0, Math.min(1, (clampedH - hDip) / Math.max(0.1, hPeak2 - hDip)));
-      nowY = evalCubicBezier(pDip.y, cp3a.y, cp3b.y, pPeak2.y, t);
-    } else {
-      const t = Math.max(0, Math.min(1, (clampedH - hPeak2) / Math.max(0.1, hEnd - hPeak2)));
-      nowY = evalCubicBezier(pPeak2.y, cp4a.y, cp4b.y, pEnd.y, t);
-    }
+    // Evaluate Now point directly using the exact same energy() function
+    const clampedH = Math.max(startHour, Math.min(endHour, activeHour));
+    const nowEval = energy(clampedH, activeRoutine, boosts, biometrics);
 
     return {
       wavePath: p,
       fillPath: fill,
-      nowPoint: { x: getX(clampedH), y: nowY },
+      nowPoint: {
+        x: toX(clampedH),
+        y: scoreToY(nowEval.boostedScore),
+      },
     };
-  }, [width, usableW, pad, axisY, activeHour, wakeH, sleepH, routine]);
+  }, [
+    activeRoutine,
+    boosts,
+    biometrics,
+    usableW,
+    pad,
+    axisY,
+    activeHour,
+    startHour,
+    endHour,
+    totalHours,
+  ]);
 
   // Compute ruler ticks
   const ticks = useMemo(() => {
+    const toX = (hour: number) => pad + ((hour - startHour) / totalHours) * usableW;
     const list = [];
-    const steps = totalHours * 2; // Every 30 mins
+    const steps = totalHours * 2;
     for (let s = 0; s <= steps; s++) {
       const h = startHour + s * 0.5;
-      const x = getX(h);
-      const isMajor = s % 8 === 0; // Every 4 hours (06, 10, 14, 18, 22)
+      const x = toX(h);
+      const isMajor = s % 8 === 0;
       const isHalf = s % 2 === 0;
 
       const tickH = isMajor ? 14 : isHalf ? 9 : 5;
@@ -188,13 +187,17 @@ export const CircadianWave: React.FC<CircadianWaveProps> = ({
         p1: vec(x, axisY),
         p2: vec(x, axisY + tickH),
         color: isMajor
-          ? (isDark ? 'rgba(255, 255, 255, 0.7)' : 'rgba(0, 0, 0, 0.6)')
-          : (isDark ? 'rgba(255, 255, 255, 0.22)' : 'rgba(0, 0, 0, 0.15)'),
+          ? isDark
+            ? 'rgba(255, 255, 255, 0.7)'
+            : 'rgba(0, 0, 0, 0.6)'
+          : isDark
+          ? 'rgba(255, 255, 255, 0.22)'
+          : 'rgba(0, 0, 0, 0.15)',
         strokeWidth: isMajor ? 1.5 : 1.0,
       });
     }
     return list;
-  }, [width, totalHours, startHour, isDark, axisY]);
+  }, [usableW, pad, totalHours, startHour, isDark, axisY]);
 
   return (
     <View style={[styles.container, { height }]} onLayout={onLayout}>
@@ -203,7 +206,7 @@ export const CircadianWave: React.FC<CircadianWaveProps> = ({
         <Rect
           x={peakLeft}
           y={18}
-          width={Math.max(4, peakRight - peakLeft)}
+          width={peakWidth}
           height={axisY - 18}
           color={isDark ? 'rgba(42, 212, 240, 0.14)' : 'rgba(54, 126, 135, 0.14)'}
         />
@@ -212,7 +215,7 @@ export const CircadianWave: React.FC<CircadianWaveProps> = ({
         <Rect
           x={slumpLeft}
           y={18}
-          width={Math.max(4, slumpRight - slumpLeft)}
+          width={slumpWidth}
           height={axisY - 18}
           color={isDark ? 'rgba(255, 197, 49, 0.12)' : 'rgba(200, 138, 43, 0.12)'}
         />
@@ -220,7 +223,7 @@ export const CircadianWave: React.FC<CircadianWaveProps> = ({
         {/* Wave Underfill Gradient */}
         <Path path={fillPath}>
           <LinearGradient
-            start={vec(0, 30)}
+            start={vec(0, 26)}
             end={vec(0, axisY)}
             colors={[
               isDark ? 'rgba(42, 212, 240, 0.24)' : 'rgba(54, 126, 135, 0.18)',
@@ -265,7 +268,7 @@ export const CircadianWave: React.FC<CircadianWaveProps> = ({
           strokeWidth={1.8}
         />
 
-        {/* Circular Node on Curve (Halo, Outer Ring, Hollow Center matching LifeStack Image 2) */}
+        {/* Circular Node on Curve */}
         <Circle
           cx={nowPoint.x}
           cy={nowPoint.y}
@@ -286,7 +289,7 @@ export const CircadianWave: React.FC<CircadianWaveProps> = ({
         />
       </Canvas>
 
-      {/* Floating 'Now' Badge with Live Device Present Time */}
+      {/* Floating 'Now' Badge */}
       <View
         style={[
           styles.nowBadge,

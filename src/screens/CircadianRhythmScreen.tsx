@@ -16,6 +16,8 @@ import { CircadianWave } from '../components/energy/CircadianWave';
 import { RhythmSetupModal } from '../components/energy/RhythmSetupModal';
 import { useEnergyStore } from '../store/useEnergyStore';
 import { CadenceTabBar, NavTab } from '../navigation/CadenceTabBar';
+import { getCircadianStatusBanner } from '../engine/circadianEngine';
+import { getDeviceTimezone, getLocalTimeParts } from '../utils/timezone';
 
 interface CircadianRhythmScreenProps {
   onBack?: () => void;
@@ -38,87 +40,47 @@ export const CircadianRhythmScreen: React.FC<CircadianRhythmScreenProps> = ({
 }) => {
   const { theme, isDark, toggleTheme } = useTheme();
   const {
-    currentEnergyScoreSelector,
     circadianPhaseSelector,
     activeRoutineAtom,
+    selectedEnergyBoostOptionsAtom,
     dailyBiometrics,
   } = useEnergyStore();
 
   const [showRhythmSetup, setShowRhythmSetup] = useState(false);
 
-  // Live real-time device hour tracker
   const [nowHour, setNowHour] = useState(() => {
-    const d = new Date();
-    return d.getHours() + d.getMinutes() / 60;
+    return getLocalTimeParts(new Date(), getDeviceTimezone()).decimalHour;
   });
 
   useEffect(() => {
     const updateTime = () => {
-      const d = new Date();
-      setNowHour(d.getHours() + d.getMinutes() / 60);
+      setNowHour(getLocalTimeParts(new Date(), getDeviceTimezone()).decimalHour);
     };
     updateTime();
-    const timer = setInterval(updateTime, 5000); // refresh every 5s for live reactivity
+    const timer = setInterval(updateTime, 15000);
     return () => clearInterval(timer);
   }, []);
 
-  const scoreInfo = currentEnergyScoreSelector();
   const phases = circadianPhaseSelector();
-  const displayScore = dailyBiometrics?.readinessScore || scoreInfo.score || 86;
+  const statusBanner = getCircadianStatusBanner(
+    nowHour,
+    activeRoutineAtom,
+    selectedEnergyBoostOptionsAtom,
+    dailyBiometrics
+  );
 
-  const wakeTime = activeRoutineAtom?.wakeTime || activeRoutineAtom?.wake_time?.slice(0, 5) || '06:30';
-  const windDownTime = activeRoutineAtom?.windDownTime || activeRoutineAtom?.wind_down_time?.slice(0, 5) || '21:30';
-  const caffeineTime = activeRoutineAtom?.caffeineCutoff || activeRoutineAtom?.caffeine_cutoff?.slice(0, 5) || '14:00';
-  const secondWindStart = activeRoutineAtom?.secondWindStart || activeRoutineAtom?.second_wind_start?.slice(0, 5) || '16:30';
-  const secondWindEnd = activeRoutineAtom?.secondWindEnd || activeRoutineAtom?.second_wind_end?.slice(0, 5) || '18:00';
-  const secondWindRange = `${secondWindStart}–${secondWindEnd}`;
-  const peakRange = `${phases?.morningPeakFocus?.start || '09:00'}–${phases?.morningPeakFocus?.end || '12:00'}`;
-  const slumpRange = `${phases?.postprandialDip?.start || '13:00'}–${phases?.postprandialDip?.end || '15:00'}`;
+  const isMeasured = dailyBiometrics?.source === 'measured';
+  const displayScore =
+    isMeasured && typeof dailyBiometrics.readinessScore === 'number'
+      ? dailyBiometrics.readinessScore
+      : statusBanner.score;
 
-  // Dynamic phase title & description based on the user's live current hour
-  const getPhaseStatus = () => {
-    const [wakeH] = wakeTime.split(':').map(Number);
-    const [peakEndH] = (phases?.morningPeakFocus?.end || '11:00').split(':').map(Number);
-    const [slumpStartH] = (phases?.postprandialDip?.start || '13:00').split(':').map(Number);
-    const [slumpEndH] = (phases?.postprandialDip?.end || '15:30').split(':').map(Number);
-    const [windH] = windDownTime.split(':').map(Number);
-
-    if (nowHour >= wakeH && nowHour <= peakEndH) {
-      return {
-        badge: 'In your peak',
-        dotColor: theme.primaryOlive,
-        sub: `Until ${phases?.morningPeakFocus?.end || '11:00'} · best for deep work`,
-      };
-    }
-    if (nowHour > peakEndH && nowHour < slumpStartH) {
-      return {
-        badge: 'Steady flow',
-        dotColor: theme.indicators.peak,
-        sub: `Next slump at ${phases?.postprandialDip?.start || '13:00'} · execution mode`,
-      };
-    }
-    if (nowHour >= slumpStartH && nowHour <= slumpEndH) {
-      return {
-        badge: 'Energy slump',
-        dotColor: theme.indicators.slump,
-        sub: `Until ${phases?.postprandialDip?.end || '15:30'} · admin, rest or a walk`,
-      };
-    }
-    if (nowHour > slumpEndH && nowHour < windH) {
-      return {
-        badge: 'Second wind',
-        dotColor: theme.indicators.peak,
-        sub: `Active until ${secondWindRange.split('–')[1] || '18:00'} · workouts & meetings`,
-      };
-    }
-    return {
-      badge: 'Wind-down',
-      dotColor: theme.secondaryText,
-      sub: `Dim screens · prepare for sleep at ${activeRoutineAtom?.sleepTime || '22:30'}`,
-    };
-  };
-
-  const currentStatus = getPhaseStatus();
+  const wakeTime = (activeRoutineAtom?.wakeTime || activeRoutineAtom?.wake_time || '06:30').slice(0, 5);
+  const windDownTime = (activeRoutineAtom?.windDownTime || activeRoutineAtom?.wind_down_time || '21:30').slice(0, 5);
+  const caffeineTime = (activeRoutineAtom?.caffeineCutoff || activeRoutineAtom?.caffeine_cutoff || '14:00').slice(0, 5);
+  const secondWindRange = `${phases.afternoonPeak.start}–${phases.afternoonPeak.end}`;
+  const peakRange = `${phases.morningPeakFocus.start}–${phases.morningPeakFocus.end}`;
+  const slumpRange = `${phases.postprandialDip.start}–${phases.postprandialDip.end}`;
 
   const keyWindows: KeyWindowItem[] = [
     {
@@ -164,7 +126,7 @@ export const CircadianRhythmScreen: React.FC<CircadianRhythmScreenProps> = ({
       <DotMatrixBackground />
 
       <SafeAreaView style={styles.safeArea}>
-        {/* Top Header Row with Back Button, Title & Theme Toggle (Android Safe-Area Adjusted) */}
+        {/* Top Header Row */}
         <View style={styles.topNavRow}>
           <TouchableOpacity
             style={[
@@ -209,19 +171,18 @@ export const CircadianRhythmScreen: React.FC<CircadianRhythmScreenProps> = ({
           >
             <View style={styles.heroLeft}>
               <View style={styles.statusBadgeRow}>
-                <View style={[styles.greenPulseDot, { backgroundColor: currentStatus.dotColor }]} />
+                <View style={[styles.greenPulseDot, { backgroundColor: statusBanner.color }]} />
                 <Text style={[styles.statusBadgeText, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
-                  {currentStatus.badge}
+                  {statusBanner.badge}
                 </Text>
               </View>
 
               <Text style={[styles.statusSubtitle, { color: theme.secondaryText, fontFamily: FONTS.urbanistRegular }]}>
-                {currentStatus.sub}
+                {statusBanner.sub}
               </Text>
             </View>
 
             <View style={styles.heroRightCol}>
-              {/* Settings Gear Button to Edit Sleep Habits / Routine (Image Reference) */}
               <TouchableOpacity
                 style={[styles.gearBtn, { backgroundColor: theme.secondarySurface, borderColor: theme.border }]}
                 onPress={() => setShowRhythmSetup(true)}
@@ -243,10 +204,14 @@ export const CircadianRhythmScreen: React.FC<CircadianRhythmScreenProps> = ({
               { backgroundColor: theme.primarySurface, borderColor: theme.border },
             ]}
           >
-            {/* Skia Cubic Bezier Wave with Dynamic Live Hour & Routine Anchoring */}
-            <CircadianWave currentHour={nowHour} routine={activeRoutineAtom} height={190} />
+            <CircadianWave
+              currentHour={nowHour}
+              routine={activeRoutineAtom}
+              boosts={selectedEnergyBoostOptionsAtom}
+              biometrics={dailyBiometrics}
+              height={190}
+            />
 
-            {/* Boundary Tags: Wake and Wind-down (Tap to Edit Routine) */}
             <View style={styles.boundaryPillRow}>
               <TouchableOpacity
                 style={[
@@ -294,10 +259,7 @@ export const CircadianRhythmScreen: React.FC<CircadianRhythmScreenProps> = ({
                 Key windows
               </Text>
 
-              <TouchableOpacity
-                onPress={() => setShowRhythmSetup(true)}
-                activeOpacity={0.7}
-              >
+              <TouchableOpacity onPress={() => setShowRhythmSetup(true)} activeOpacity={0.7}>
                 <Text style={[styles.customizeLink, { color: theme.primaryOlive, fontFamily: FONTS.urbanistMedium }]}>
                   Customize
                 </Text>
@@ -336,9 +298,14 @@ export const CircadianRhythmScreen: React.FC<CircadianRhythmScreenProps> = ({
             </View>
           </View>
         </ScrollView>
+
+        <CadenceTabBar
+          activeTab="Energy"
+          onSelectTab={onNavigateTab || (() => {})}
+          onLongPressAi={onLongPressAi}
+        />
       </SafeAreaView>
 
-      {/* Sleeping Habits & Chronotype Questionnaire Modal */}
       <RhythmSetupModal
         visible={showRhythmSetup}
         onClose={() => setShowRhythmSetup(false)}
@@ -348,9 +315,7 @@ export const CircadianRhythmScreen: React.FC<CircadianRhythmScreenProps> = ({
 };
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-  },
+  container: { flex: 1 },
   safeArea: {
     flex: 1,
     paddingTop: Platform.OS === 'android' ? (StatusBar.currentHeight || 28) + 10 : 0,
@@ -371,19 +336,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  backArrow: {
-    fontSize: 16,
-  },
-  navTitle: {
-    fontSize: 18,
-  },
-  scrollView: {
-    flex: 1,
-  },
+  backArrow: { fontSize: 16 },
+  navTitle: { fontSize: 18 },
+  scrollView: { flex: 1 },
   scrollContent: {
     paddingHorizontal: 20,
     paddingTop: 8,
-    paddingBottom: 24,
+    paddingBottom: 110,
   },
   heroBlock: {
     borderRadius: 22,
@@ -395,31 +354,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 12,
   },
-  heroLeft: {
-    flex: 1,
-    marginRight: 12,
-  },
+  heroLeft: { flex: 1, marginRight: 12 },
   statusBadgeRow: {
     flexDirection: 'row',
     alignItems: 'center',
     marginBottom: 6,
     gap: 8,
   },
-  greenPulseDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-  },
-  statusBadgeText: {
-    fontSize: 18,
-  },
-  statusSubtitle: {
-    fontSize: 13,
-  },
-  heroRightCol: {
-    alignItems: 'flex-end',
-    gap: 4,
-  },
+  greenPulseDot: { width: 8, height: 8, borderRadius: 4 },
+  statusBadgeText: { fontSize: 18 },
+  statusSubtitle: { fontSize: 13 },
+  heroRightCol: { alignItems: 'flex-end', gap: 4 },
   gearBtn: {
     width: 28,
     height: 28,
@@ -429,12 +374,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginBottom: 2,
   },
-  gearIcon: {
-    fontSize: 14,
-  },
-  heroScore: {
-    fontSize: 36,
-  },
+  gearIcon: { fontSize: 14 },
+  heroScore: { fontSize: 36 },
   chartCard: {
     borderRadius: 22,
     borderWidth: 1,
@@ -457,12 +398,8 @@ const styles = StyleSheet.create({
     borderRadius: 18,
     borderWidth: 1,
   },
-  boundaryLabel: {
-    fontSize: 12,
-  },
-  boundaryTime: {
-    fontSize: 13,
-  },
+  boundaryLabel: { fontSize: 12 },
+  boundaryTime: { fontSize: 13 },
   windowsCard: {
     borderRadius: 22,
     borderWidth: 1,
@@ -475,47 +412,25 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 12,
   },
-  windowsCardTitle: {
-    fontSize: 16,
-  },
-  customizeLink: {
-    fontSize: 13,
-  },
-  windowsList: {
-    gap: 2,
-  },
+  windowsCardTitle: { fontSize: 16 },
+  customizeLink: { fontSize: 13 },
+  windowsList: { gap: 2 },
   windowRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingVertical: 12,
   },
-  windowRowBorder: {
-    borderBottomWidth: 1,
-  },
-  windowLeftCol: {
-    flex: 1,
-    marginRight: 10,
-  },
+  windowRowBorder: { borderBottomWidth: 1 },
+  windowLeftCol: { flex: 1, marginRight: 10 },
   windowTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
     marginBottom: 2,
   },
-  windowDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-  },
-  windowTitleText: {
-    fontSize: 14,
-  },
-  windowSubtitleText: {
-    fontSize: 11.5,
-    marginLeft: 16,
-  },
-  windowTimeText: {
-    fontSize: 12,
-  },
+  windowDot: { width: 8, height: 8, borderRadius: 4 },
+  windowTitleText: { fontSize: 14 },
+  windowSubtitleText: { fontSize: 11.5, marginLeft: 16 },
+  windowTimeText: { fontSize: 12 },
 });

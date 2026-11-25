@@ -20,7 +20,7 @@ interface TaskPriorityBoardProps {
 }
 
 export const TaskPriorityBoard = forwardRef<BottomSheetModal, TaskPriorityBoardProps>(
-  ({ onClose }, ref) => {
+  (_props, ref) => {
     const snapPoints = useMemo(() => ['70%', '94%'], []);
 
     // Task Store Subscriptions (Section 5.1 & Section 3.3.C)
@@ -437,6 +437,8 @@ export const TaskPriorityBoard = forwardRef<BottomSheetModal, TaskPriorityBoardP
     );
   }
 );
+
+TaskPriorityBoard.displayName = 'TaskPriorityBoard';
 
 const styles = StyleSheet.create({
   sheetBackground: {

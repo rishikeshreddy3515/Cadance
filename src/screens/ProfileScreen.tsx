@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   StyleSheet,
   View,
@@ -17,12 +17,15 @@ import { CadenceTabBar, NavTab } from '../navigation/CadenceTabBar';
 import { RhythmSetupModal } from '../components/energy/RhythmSetupModal';
 import { useAuthStore } from '../store/useAuthStore';
 import { useEnergyStore } from '../store/useEnergyStore';
-import { syncService } from '../services/syncService';
+import { syncService, IntegrationStatusSummary } from '../services/syncService';
+import { calculateCircadianPhases } from '../engine/circadianEngine';
+import { getDeviceTimezone } from '../utils/timezone';
 
 interface ProfileScreenProps {
   onNavigateTab?: (tab: NavTab) => void;
   onLongPressAi?: () => void;
   onOpenAuth?: () => void;
+  onOpenConnect?: () => void;
   onResetOnboarding?: () => void;
 }
 
@@ -30,17 +33,28 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   onNavigateTab,
   onLongPressAi,
   onOpenAuth,
+  onOpenConnect,
   onResetOnboarding,
 }) => {
   const { theme, isDark, toggleTheme } = useTheme();
-  const { user, profile, signOut, status } = useAuthStore();
+  const { user, profile, signOut } = useAuthStore();
   const { activeRoutineAtom } = useEnergyStore();
 
   const [showRhythmModal, setShowRhythmModal] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
+  const [syncMessage, setSyncMessage] = useState<string | null>(null);
+  const [statusSummary, setStatusSummary] = useState<IntegrationStatusSummary | null>(null);
 
-  const isGuest = profile?.isGuest ?? (user?.user_metadata?.isGuest ?? false);
-  const userEmail = user?.email || profile?.email || (isGuest ? 'Guest Explorer' : 'Signed In User');
+  useEffect(() => {
+    syncService.getIntegrationStatus().then(setStatusSummary).catch(() => {});
+  }, [user, profile]);
+
+  const isGuest = profile?.isGuest ?? (user?.user_metadata?.isGuest ?? true);
+  const userEmail = isGuest
+    ? 'Guest Explorer (Local Only)'
+    : user?.email || profile?.email || 'Signed In User';
+  const timeZone = getDeviceTimezone();
+  const phases = calculateCircadianPhases(activeRoutineAtom);
 
   const chronotypeLabel =
     activeRoutineAtom?.chronotype === 'EARLY_BIRD'
@@ -51,10 +65,24 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
 
   const handleSyncAll = async () => {
     setIsSyncing(true);
+    setSyncMessage(null);
     try {
-      await syncService.syncAll();
-    } catch (e) {
-      console.warn('Sync error:', e);
+      const res = await syncService.syncAll();
+      const updatedSummary = await syncService.getIntegrationStatus();
+      setStatusSummary(updatedSummary);
+
+      const parts: string[] = [];
+      parts.push(`Health: ${res.healthStatus}`);
+      if (res.gcalStatus === 'connected') {
+        parts.push(`Calendar: ${res.eventsCount} events synced`);
+      } else if (res.gcalError) {
+        parts.push(`Calendar: ${res.gcalError}`);
+      } else {
+        parts.push('Calendar: Not connected');
+      }
+      setSyncMessage(parts.join(' · '));
+    } catch (e: any) {
+      setSyncMessage(e?.message || 'Sync encountered an error.');
     } finally {
       setIsSyncing(false);
     }
@@ -66,13 +94,14 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
       <DotMatrixBackground />
 
       <SafeAreaView style={styles.safeArea}>
-        {/* Top Header */}
         <View style={styles.topHeaderRow}>
           <Text style={[styles.screenHeading, { color: theme.text, fontFamily: FONTS.urbanistLight }]}>
             Profile
           </Text>
 
           <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
             style={[
               styles.iconBtn,
               { backgroundColor: theme.primarySurface, borderColor: theme.border },
@@ -90,17 +119,10 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
           showsVerticalScrollIndicator={false}
         >
           {/* User Account Card */}
-          <View
-            style={[
-              styles.card,
-              { backgroundColor: theme.primarySurface, borderColor: theme.border },
-            ]}
-          >
+          <View style={[styles.card, { backgroundColor: theme.primarySurface, borderColor: theme.border }]}>
             <View style={styles.userHeaderRow}>
               <View style={[styles.avatarCircle, { backgroundColor: theme.primaryOlive }]}>
-                <Text style={styles.avatarText}>
-                  {userEmail.charAt(0).toUpperCase()}
-                </Text>
+                <Text style={styles.avatarText}>{userEmail.charAt(0).toUpperCase()}</Text>
               </View>
 
               <View style={styles.userInfoCol}>
@@ -110,7 +132,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                 <View style={styles.badgeRow}>
                   <View style={[styles.userBadge, { backgroundColor: isGuest ? '#334155' : '#14382B' }]}>
                     <Text style={[styles.userBadgeText, { color: isGuest ? '#94A3B8' : '#38E1B0' }]}>
-                      {isGuest ? 'GUEST MODE' : 'AUTHENTICATED'}
+                      {isGuest ? 'LOCAL GUEST MODE' : 'CLOUD SYNCED'}
                     </Text>
                   </View>
                 </View>
@@ -140,13 +162,8 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
             )}
           </View>
 
-          {/* Sleeping Habits & Chronotype Personalization Card */}
-          <View
-            style={[
-              styles.card,
-              { backgroundColor: theme.primarySurface, borderColor: theme.border },
-            ]}
-          >
+          {/* Sleeping Habits & Chronotype Card */}
+          <View style={[styles.card, { backgroundColor: theme.primarySurface, borderColor: theme.border }]}>
             <View style={styles.cardTitleRow}>
               <View>
                 <Text style={[styles.subBadge, { color: theme.primaryOlive, fontFamily: FONTS.urbanistBold }]}>
@@ -177,44 +194,51 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
               </View>
 
               <View style={[styles.habitItem, { backgroundColor: theme.secondarySurface }]}>
+                <Text style={[styles.habitLabel, { color: theme.secondaryText }]}>Timezone</Text>
+                <Text style={[styles.habitValue, { color: theme.text, fontFamily: FONTS.urbanistMedium }]}>
+                  {timeZone}
+                </Text>
+              </View>
+
+              <View style={[styles.habitItem, { backgroundColor: theme.secondarySurface }]}>
                 <Text style={[styles.habitLabel, { color: theme.secondaryText }]}>Wake Time</Text>
                 <Text style={[styles.habitValue, { color: theme.text, fontFamily: FONTS.dotoBold }]}>
-                  {activeRoutineAtom?.wakeTime || activeRoutineAtom?.wake_time || '06:30'}
+                  {(activeRoutineAtom?.wakeTime || '06:30').slice(0, 5)}
                 </Text>
               </View>
 
               <View style={[styles.habitItem, { backgroundColor: theme.secondarySurface }]}>
                 <Text style={[styles.habitLabel, { color: theme.secondaryText }]}>Bedtime</Text>
                 <Text style={[styles.habitValue, { color: theme.text, fontFamily: FONTS.dotoBold }]}>
-                  {activeRoutineAtom?.sleepTime || activeRoutineAtom?.sleep_time || '21:30'}
+                  {(activeRoutineAtom?.sleepTime || '22:30').slice(0, 5)}
                 </Text>
               </View>
 
               <View style={[styles.habitItem, { backgroundColor: theme.secondarySurface }]}>
                 <Text style={[styles.habitLabel, { color: theme.secondaryText }]}>Peak Focus</Text>
                 <Text style={[styles.habitValue, { color: '#38BDF8', fontFamily: FONTS.dotoBold }]}>
-                  {(activeRoutineAtom?.peakStart || activeRoutineAtom?.peak_start || '08:30').substring(0, 5)} – {(activeRoutineAtom?.peakEnd || activeRoutineAtom?.peak_end || '11:00').substring(0, 5)}
+                  {phases.morningPeakFocus.start} – {phases.morningPeakFocus.end}
                 </Text>
               </View>
 
               <View style={[styles.habitItem, { backgroundColor: theme.secondarySurface }]}>
                 <Text style={[styles.habitLabel, { color: theme.secondaryText }]}>Afternoon Slump</Text>
                 <Text style={[styles.habitValue, { color: '#F59E0B', fontFamily: FONTS.dotoBold }]}>
-                  {(activeRoutineAtom?.slumpStart || activeRoutineAtom?.slump_start || '13:00').substring(0, 5)} – {(activeRoutineAtom?.slumpEnd || activeRoutineAtom?.slump_end || '15:30').substring(0, 5)}
+                  {phases.postprandialDip.start} – {phases.postprandialDip.end}
                 </Text>
               </View>
 
               <View style={[styles.habitItem, { backgroundColor: theme.secondarySurface }]}>
                 <Text style={[styles.habitLabel, { color: theme.secondaryText }]}>Second Wind</Text>
                 <Text style={[styles.habitValue, { color: theme.text, fontFamily: FONTS.dotoBold }]}>
-                  {(activeRoutineAtom?.secondWindStart || activeRoutineAtom?.second_wind_start || '16:30').substring(0, 5)} – {(activeRoutineAtom?.secondWindEnd || activeRoutineAtom?.second_wind_end || '18:00').substring(0, 5)}
+                  {phases.afternoonPeak.start} – {phases.afternoonPeak.end}
                 </Text>
               </View>
 
               <View style={[styles.habitItem, { backgroundColor: theme.secondarySurface }]}>
                 <Text style={[styles.habitLabel, { color: theme.secondaryText }]}>Caffeine Cutoff</Text>
                 <Text style={[styles.habitValue, { color: '#EF4444', fontFamily: FONTS.dotoBold }]}>
-                  {(activeRoutineAtom?.caffeineCutoff || activeRoutineAtom?.caffeine_cutoff || '14:00').substring(0, 5)}
+                  {(activeRoutineAtom?.caffeineCutoff || '14:00').slice(0, 5)}
                 </Text>
               </View>
             </View>
@@ -230,34 +254,50 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
             </TouchableOpacity>
           </View>
 
-          {/* Sync All Devices Card */}
-          <View
-            style={[
-              styles.card,
-              { backgroundColor: theme.primarySurface, borderColor: theme.border },
-            ]}
-          >
+          {/* Device Integrations Card */}
+          <View style={[styles.card, { backgroundColor: theme.primarySurface, borderColor: theme.border }]}>
             <Text style={[styles.cardTitle, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
               Device Integrations
             </Text>
             <Text style={[styles.cardSubtitle, { color: theme.secondaryText, fontFamily: FONTS.urbanistRegular }]}>
-              Health Connect, Google Calendar & Biometrics
+              Health Connect: {statusSummary?.health.available ? 'Supported' : 'Dev build required'} · Google Calendar:{' '}
+              {statusSummary?.gcal.status === 'connected' ? 'Connected' : 'Not signed in'}
             </Text>
 
-            <TouchableOpacity
-              style={[styles.syncBtn, { backgroundColor: theme.secondarySurface, borderColor: theme.border }]}
-              onPress={handleSyncAll}
-              disabled={isSyncing}
-              activeOpacity={0.8}
-            >
-              {isSyncing ? (
-                <ActivityIndicator size="small" color={theme.primaryOlive} />
-              ) : (
-                <Text style={[styles.syncBtnText, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
-                  🔄 Sync All Integrations Now
-                </Text>
+            {syncMessage && (
+              <View style={[styles.syncFeedbackBox, { backgroundColor: theme.secondarySurface, borderColor: theme.border }]}>
+                <Text style={[styles.syncFeedbackText, { color: theme.text }]}>{syncMessage}</Text>
+              </View>
+            )}
+
+            <View style={styles.integrationBtns}>
+              <TouchableOpacity
+                style={[styles.syncBtn, { flex: 1, backgroundColor: theme.secondarySurface, borderColor: theme.border }]}
+                onPress={handleSyncAll}
+                disabled={isSyncing}
+                activeOpacity={0.8}
+              >
+                {isSyncing ? (
+                  <ActivityIndicator size="small" color={theme.primaryOlive} />
+                ) : (
+                  <Text style={[styles.syncBtnText, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
+                    🔄 Sync Now
+                  </Text>
+                )}
+              </TouchableOpacity>
+
+              {onOpenConnect && (
+                <TouchableOpacity
+                  style={[styles.syncBtn, { flex: 1, backgroundColor: theme.secondarySurface, borderColor: theme.border }]}
+                  onPress={onOpenConnect}
+                  activeOpacity={0.8}
+                >
+                  <Text style={[styles.syncBtnText, { color: theme.primaryOlive, fontFamily: FONTS.urbanistSemiBold }]}>
+                    ⚙️ Connections
+                  </Text>
+                </TouchableOpacity>
               )}
-            </TouchableOpacity>
+            </View>
 
             {onResetOnboarding && (
               <TouchableOpacity
@@ -266,21 +306,19 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                 activeOpacity={0.7}
               >
                 <Text style={[styles.onboardingResetText, { color: theme.secondaryText }]}>
-                  Restart Onboarding & Device Setup →
+                  Restart Onboarding & Rhythm Setup →
                 </Text>
               </TouchableOpacity>
             )}
           </View>
         </ScrollView>
 
-        {/* Floating Bottom Tab Bar */}
         <CadenceTabBar
           activeTab="Profile"
           onSelectTab={onNavigateTab || (() => {})}
           onLongPressAi={onLongPressAi}
         />
 
-        {/* Chronotype & Sleeping Habits Setup Modal */}
         <RhythmSetupModal
           visible={showRhythmModal}
           onClose={() => setShowRhythmModal(false)}
@@ -291,9 +329,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
 };
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-  },
+  container: { flex: 1 },
   safeArea: {
     flex: 1,
     paddingTop: Platform.OS === 'android' ? (StatusBar.currentHeight || 28) + 8 : 0,
@@ -306,9 +342,7 @@ const styles = StyleSheet.create({
     paddingTop: 12,
     paddingBottom: 8,
   },
-  screenHeading: {
-    fontSize: 32,
-  },
+  screenHeading: { fontSize: 32 },
   iconBtn: {
     width: 42,
     height: 42,
@@ -317,20 +351,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  scrollView: {
-    flex: 1,
-  },
+  scrollView: { flex: 1 },
   scrollContent: {
     paddingHorizontal: 20,
     paddingTop: 12,
     paddingBottom: 110,
     gap: 16,
   },
-  card: {
-    borderRadius: 22,
-    borderWidth: 1,
-    padding: 18,
-  },
+  card: { borderRadius: 22, borderWidth: 1, padding: 18 },
   userHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -344,41 +372,19 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  avatarText: {
-    fontSize: 22,
-    fontWeight: '800',
-    color: '#0A0B0D',
-  },
-  userInfoCol: {
-    flex: 1,
-  },
-  userNameText: {
-    fontSize: 16,
-    marginBottom: 4,
-  },
-  badgeRow: {
-    flexDirection: 'row',
-  },
-  userBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-  },
-  userBadgeText: {
-    fontSize: 10,
-    fontWeight: '700',
-    letterSpacing: 1,
-  },
+  avatarText: { fontSize: 22, fontWeight: '800', color: '#0A0B0D' },
+  userInfoCol: { flex: 1 },
+  userNameText: { fontSize: 16, marginBottom: 4 },
+  badgeRow: { flexDirection: 'row' },
+  userBadge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 },
+  userBadgeText: { fontSize: 10, fontWeight: '700', letterSpacing: 1 },
   primaryActionBtn: {
     height: 46,
     borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  primaryActionBtnText: {
-    color: '#0A0B0D',
-    fontSize: 15,
-  },
+  primaryActionBtnText: { color: '#0A0B0D', fontSize: 15 },
   signOutBtn: {
     height: 44,
     borderRadius: 14,
@@ -386,41 +392,24 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  signOutBtnText: {
-    fontSize: 14,
-  },
+  signOutBtnText: { fontSize: 14 },
   cardTitleRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'flex-start',
     marginBottom: 14,
   },
-  subBadge: {
-    fontSize: 10.5,
-    letterSpacing: 1.2,
-    marginBottom: 2,
-  },
-  cardTitle: {
-    fontSize: 17,
-  },
-  cardSubtitle: {
-    fontSize: 13,
-    marginTop: 2,
-    marginBottom: 14,
-  },
+  subBadge: { fontSize: 10.5, letterSpacing: 1.2, marginBottom: 2 },
+  cardTitle: { fontSize: 17 },
+  cardSubtitle: { fontSize: 12.5, marginTop: 2, marginBottom: 14, lineHeight: 18 },
   editPill: {
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 14,
     borderWidth: 1,
   },
-  editPillText: {
-    fontSize: 12,
-  },
-  habitsGrid: {
-    gap: 8,
-    marginBottom: 16,
-  },
+  editPillText: { fontSize: 12 },
+  habitsGrid: { gap: 8, marginBottom: 16 },
   habitItem: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -429,22 +418,23 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     borderRadius: 12,
   },
-  habitLabel: {
-    fontSize: 13,
-  },
-  habitValue: {
-    fontSize: 13,
-  },
+  habitLabel: { fontSize: 13 },
+  habitValue: { fontSize: 13 },
   customizeHabitsBtn: {
     height: 48,
     borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  customizeHabitsBtnText: {
-    color: '#0A0B0D',
-    fontSize: 14,
+  customizeHabitsBtnText: { color: '#0A0B0D', fontSize: 14 },
+  syncFeedbackBox: {
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 10,
+    marginBottom: 12,
   },
+  syncFeedbackText: { fontSize: 12, lineHeight: 17 },
+  integrationBtns: { flexDirection: 'row', gap: 10 },
   syncBtn: {
     height: 48,
     borderRadius: 14,
@@ -452,15 +442,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  syncBtnText: {
-    fontSize: 14,
-  },
-  onboardingResetLink: {
-    marginTop: 14,
-    alignItems: 'center',
-  },
-  onboardingResetText: {
-    fontSize: 12.5,
-  },
+  syncBtnText: { fontSize: 14 },
+  onboardingResetLink: { marginTop: 14, alignItems: 'center' },
+  onboardingResetText: { fontSize: 12.5 },
 });
-

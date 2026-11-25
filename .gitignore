@@ -47,3 +47,7 @@ yarn-error.*
 
 # editor
 .vscode/
+
+# supabase local CLI cache
+supabase/.temp/
+supabase/.branches/
