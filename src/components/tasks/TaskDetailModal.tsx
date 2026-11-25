@@ -13,6 +13,7 @@ import { CadenceActivity, ACTIVITY_COLORS } from '../../theme/colors';
 import { TiltCard3D } from '../common/TiltCard3D';
 import { Task } from '../../types/task';
 import { useTaskStore } from '../../store/useTaskStore';
+import { useFocusStore } from '../../store/useFocusStore';
 import { getDeviceTimezone, utcIsoToLocalParts } from '../../utils/timezone';
 
 interface TaskDetailModalProps {
@@ -37,6 +38,7 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
   const deleteTask = useTaskStore((s) => s.deleteTask);
   const duplicateTask = useTaskStore((s) => s.duplicateTask);
   const requestEditTask = useTaskStore((s) => s.requestEditTask);
+  const startFocus = useFocusStore((s) => s.startFocus);
 
   if (!task) return null;
 
@@ -289,6 +291,27 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
           </View>
 
           <View style={[styles.actionsRow, { marginTop: 10 }]}>
+            {!task.isCompleted && (
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel="Start focus session for task"
+                style={[
+                  styles.actionBtn,
+                  styles.deleteBtn,
+                  { flex: 1, borderColor: theme.primaryOlive, backgroundColor: theme.primarySurface },
+                ]}
+                onPress={() => {
+                  onClose();
+                  void startFocus(task);
+                }}
+                activeOpacity={0.8}
+              >
+                <Text style={[styles.actionBtnText, { color: theme.primaryOlive, fontFamily: FONTS.urbanistBold }]}>
+                  ▶ Focus
+                </Text>
+              </TouchableOpacity>
+            )}
+
             {onReschedule && !task.isCompleted && (
               <TouchableOpacity
                 accessibilityRole="button"
@@ -301,7 +324,7 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
                 onPress={() => onReschedule(task)}
                 activeOpacity={0.8}
               >
-                <Text style={[styles.actionBtnText, { color: theme.primaryOlive, fontFamily: FONTS.urbanistSemiBold }]}>
+                <Text style={[styles.actionBtnText, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
                   ✨ Auto-Slot
                 </Text>
               </TouchableOpacity>

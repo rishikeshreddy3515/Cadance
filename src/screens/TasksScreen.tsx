@@ -17,6 +17,7 @@ import { DotMatrixBackground } from '../components/common/DotMatrixBackground';
 import { TaskCoverFlow3D, CoverFlowTaskItem } from '../components/tasks/TaskCoverFlow3D';
 import { TaskDetailModal } from '../components/tasks/TaskDetailModal';
 import { useTaskStore } from '../store/useTaskStore';
+import { useFocusStore } from '../store/useFocusStore';
 import { Task } from '../types/task';
 import { CadenceTabBar, NavTab } from '../navigation/CadenceTabBar';
 import { getDeviceTimezone, utcIsoToLocalParts } from '../utils/timezone';
@@ -49,6 +50,10 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
       { text: 'Duplicate', onPress: () => { void duplicateTask(task.id); } },
     ];
     if (!task.isCompleted) {
+      buttons.push({
+        text: '▶ Start Focus',
+        onPress: () => { void useFocusStore.getState().startFocus(task); },
+      });
       buttons.push({
         text: 'Auto-Slot',
         onPress: () => { void scheduleTaskToTimeline(task.id); },

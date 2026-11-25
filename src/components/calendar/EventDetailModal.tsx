@@ -9,6 +9,7 @@ import { CalendarEvent } from '../../types/calendar';
 import { useCalendarStore } from '../../store/useCalendarStore';
 import { useTaskStore } from '../../store/useTaskStore';
 import { useTimetableStore } from '../../store/useTimetableStore';
+import { useFocusStore } from '../../store/useFocusStore';
 import { addMinutesToTime, getDeviceTimezone, utcIsoToLocalParts } from '../../utils/timezone';
 
 interface EventDetailModalProps {
@@ -245,6 +246,23 @@ export const EventDetailModal = forwardRef<BottomSheetModal, EventDetailModalPro
 
                 {event.id.startsWith('event-task-') && (
                   <View style={[styles.buttonsRow, { marginTop: 10 }]}>
+                    <TouchableOpacity
+                      accessibilityRole="button"
+                      accessibilityLabel="Start focus on linked task"
+                      style={[styles.actionButton, { backgroundColor: '#1F3A2E', borderColor: '#38E1B0' }]}
+                      onPress={() => {
+                        const taskId = event.id.replace(/^event-task-/, '');
+                        const task = useTaskStore.getState().tasks.find((t) => t.id === taskId) || {
+                          id: taskId,
+                          title: event.title,
+                        };
+                        onClose();
+                        void useFocusStore.getState().startFocus(task);
+                      }}
+                    >
+                      <Text style={[styles.actionButtonText, { color: '#38E1B0' }]}>▶ Focus</Text>
+                    </TouchableOpacity>
+
                     <TouchableOpacity
                       accessibilityRole="button"
                       accessibilityLabel="Edit linked task"

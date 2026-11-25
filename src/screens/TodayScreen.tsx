@@ -22,6 +22,7 @@ import { useEnergyStore } from '../store/useEnergyStore';
 import { useTaskStore } from '../store/useTaskStore';
 import { useCalendarStore } from '../store/useCalendarStore';
 import { useTimetableStore } from '../store/useTimetableStore';
+import { useFocusStore } from '../store/useFocusStore';
 import { syncService, IntegrationStatusSummary } from '../services/syncService';
 import { classifyEventCategory } from '../utils/deviceCalendarMapper';
 import { expandTimetableClassesForWindow } from '../utils/timetableParser';
@@ -71,6 +72,10 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({
   const viewingTask = viewingTaskId ? tasks.find((t) => t.id === viewingTaskId) || null : null;
   const { events } = useCalendarStore();
   const timetableClasses = useTimetableStore((s) => s.classes);
+  const activeFocusSession = useFocusStore((s) => s.activeSession);
+  const focusStats = useFocusStore((s) => s.stats);
+  const openFocusModal = useFocusStore((s) => s.openModal);
+  const startFocus = useFocusStore((s) => s.startFocus);
 
   const [integrationStatus, setIntegrationStatus] = useState<IntegrationStatusSummary | null>(null);
   const timeZone = getDeviceTimezone();
@@ -413,11 +418,46 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({
             </TouchableOpacity>
           </View>
 
+          {/* Active Focus Resume Card or Subtle Focus Launch */}
+          {activeFocusSession ? (
+            <TouchableOpacity
+              style={[
+                styles.emptyUpNextCard,
+                {
+                  marginBottom: 16,
+                  backgroundColor: theme.primarySurface,
+                  borderColor: theme.primaryOlive,
+                },
+              ]}
+              onPress={openFocusModal}
+              activeOpacity={0.85}
+            >
+              <Text style={[styles.emptyUpNextTitle, { color: theme.primaryOlive, fontFamily: FONTS.urbanistBold }]}>
+                ⏱ Focus {activeFocusSession.status === 'paused' ? 'Paused' : 'Running'}: {activeFocusSession.taskTitle}
+              </Text>
+              <Text style={[styles.emptyUpNextSub, { color: theme.secondaryText, fontFamily: FONTS.urbanistRegular }]}>
+                Tap to return to timer
+              </Text>
+            </TouchableOpacity>
+          ) : null}
+
           {/* Up Next Section */}
           <View style={styles.sectionBlock}>
-            <Text style={[styles.sectionTitle, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
-              Up next
-            </Text>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+              <Text style={[styles.sectionTitle, { color: theme.text, fontFamily: FONTS.urbanistSemiBold, marginBottom: 0 }]}>
+                Up next
+              </Text>
+              <TouchableOpacity
+                onPress={() => {
+                  const firstPending = tasks.find((t) => !t.isCompleted) || null;
+                  void startFocus(firstPending, firstPending ? undefined : 25);
+                }}
+              >
+                <Text style={{ color: theme.primaryOlive, fontSize: 13, fontFamily: FONTS.urbanistSemiBold }}>
+                  ▶ Focus{focusStats.todayFocusedMinutes > 0 ? ` (${focusStats.todayFocusedMinutes}m today)` : ''}
+                </Text>
+              </TouchableOpacity>
+            </View>
 
             {upNextItems.length === 0 ? (
               <TouchableOpacity

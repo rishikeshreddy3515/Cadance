@@ -26,6 +26,7 @@ import { useTaskStore, registerTaskLifecycleHooks } from './src/store/useTaskSto
 import { useCalendarStore } from './src/store/useCalendarStore';
 import { useTimetableStore } from './src/store/useTimetableStore';
 import { useNotificationStore } from './src/store/useNotificationStore';
+import { useFocusStore } from './src/store/useFocusStore';
 import { deviceCalendarService } from './src/services/deviceCalendar';
 import { useTheme } from './src/theme/useTheme';
 import { STORAGE_KEYS, storage } from './src/utils/storage';
@@ -49,6 +50,7 @@ import { AuthScreen } from './src/screens/AuthScreen';
 // AI Trigger Modal & Global Undo Snackbar
 import { AskCadenceModal } from './src/components/ai/AskCadenceModal';
 import { UndoDeleteSnackbar } from './src/components/common/UndoDeleteSnackbar';
+import { FocusSessionModal } from './src/components/focus/FocusSessionModal';
 import type { Task } from './src/types/task';
 
 WebBrowser.maybeCompleteAuthSession();
@@ -68,6 +70,7 @@ export default function App() {
   const hydrateTimetable = useTimetableStore((s) => s.hydrate);
   const hydrateNotifications = useNotificationStore((s) => s.hydrate);
   const replanNotifications = useNotificationStore((s) => s.replanAll);
+  const hydrateFocus = useFocusStore((s) => s.hydrate);
 
   const [fontsLoaded] = useFonts({
     Urbanist_300Light,
@@ -198,6 +201,7 @@ export default function App() {
           hydrateTasks(),
           hydrateCalendar(),
           hydrateTimetable(),
+          hydrateFocus(),
         ]);
 
         await hydrateNotifications();
@@ -245,6 +249,7 @@ export default function App() {
     hydrateCalendar,
     hydrateTimetable,
     hydrateNotifications,
+    hydrateFocus,
     replanNotifications,
   ]);
 
@@ -460,8 +465,9 @@ export default function App() {
                 </View>
               )}
 
-              {/* Global Undo Delete Task Snackbar */}
+              {/* Global Undo Delete Task Snackbar & Focus Session Overlay */}
               <UndoDeleteSnackbar />
+              <FocusSessionModal />
 
               {/* Screen 4: AI Replan Modal */}
               {showReplanModal && (
