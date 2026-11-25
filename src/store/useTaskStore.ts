@@ -24,6 +24,37 @@ import {
   zonedDateTimeToUtcIso,
 } from '../utils/timezone';
 import { calendarService } from '../api/calendarService';
+import {
+  buildDuplicatedTaskInput,
+  buildTaskEditPatch,
+  TaskEditFormInput,
+} from '../utils/taskEditing';
+
+export interface TaskLifecycleHooks {
+  onTaskSaved?: (task: Task) => void | Promise<void>;
+  onTaskDeleted?: (task: Task) => void | Promise<void>;
+}
+
+const lifecycleHooks: TaskLifecycleHooks = {};
+
+export function registerTaskLifecycleHooks(hooks: TaskLifecycleHooks): void {
+  if (hooks.onTaskSaved) lifecycleHooks.onTaskSaved = hooks.onTaskSaved;
+  if (hooks.onTaskDeleted) lifecycleHooks.onTaskDeleted = hooks.onTaskDeleted;
+}
+
+let undoDeleteTimer: ReturnType<typeof setTimeout> | null = null;
+function clearUndoDeleteTimer() {
+  if (undoDeleteTimer) {
+    clearTimeout(undoDeleteTimer);
+    undoDeleteTimer = null;
+  }
+}
+
+export interface RecentlyDeletedTask {
+  task: Task;
+  calendarEvent?: CalendarEvent;
+  expiresAt: number;
+}
 
 export interface TaskState {
   isSyncingTodosAtom: boolean;
@@ -37,13 +68,20 @@ export interface TaskState {
   isLoading: boolean;
   isHydrated: boolean;
   lastError: string | null;
+  recentlyDeletedTask: RecentlyDeletedTask | null;
+  editingTaskRequest: Task | null;
 
   hydrate: () => Promise<void>;
   fetchTasks: () => Promise<Task[]>;
   setSelectedProjectId: (projectId: string) => void;
+  requestEditTask: (task: Task | null) => void;
   createTask: (task: Partial<Task>) => Promise<Task>;
   updateTask: (taskId: string, updates: Partial<Task>) => Promise<Task>;
+  editTask: (taskId: string, input: TaskEditFormInput) => Promise<Task>;
+  duplicateTask: (taskId: string) => Promise<Task | null>;
   deleteTask: (taskId: string) => Promise<void>;
+  undoDeleteTask: () => Promise<void>;
+  dismissUndoDelete: () => void;
   toggleTaskCompletion: (taskId: string) => Promise<void>;
   moveTaskBetweenProjects: (taskId: string, targetProjectId: string) => Promise<void>;
   scheduleTaskToTimeline: (
@@ -94,6 +132,8 @@ export const useTaskStore = create<TaskState>((set, get) => ({
   isLoading: false,
   isHydrated: false,
   lastError: null,
+  recentlyDeletedTask: null,
+  editingTaskRequest: null,
 
   hydrate: async () => {
     try {
@@ -156,12 +196,17 @@ export const useTaskStore = create<TaskState>((set, get) => ({
     set({ selectedProjectId: projectId });
   },
 
+  requestEditTask: (task: Task | null) => {
+    set({ editingTaskRequest: task });
+  },
+
   createTask: async (taskInput: Partial<Task>): Promise<Task> => {
     try {
       const newTask = await taskService.createTask(taskInput);
       const updated = [newTask, ...get().tasks];
       set({ tasks: updated, lastError: null });
       await tasksPersistence.save(updated);
+      void lifecycleHooks.onTaskSaved?.(newTask);
       return newTask;
     } catch (err: any) {
       set({ lastError: err?.message || 'Failed to create task' });
@@ -185,36 +230,200 @@ export const useTaskStore = create<TaskState>((set, get) => ({
     try {
       await taskService.updateTask(taskId, updates);
     } catch (err: any) {
-      // Rollback local state on unexpected synchronous throw
       set({ tasks: currentTasks, lastError: err?.message || 'Failed to update task' });
       await tasksPersistence.save(currentTasks);
       throw err;
     }
 
+    void lifecycleHooks.onTaskSaved?.(optimistic);
     return optimistic;
+  },
+
+  editTask: async (taskId: string, input: TaskEditFormInput): Promise<Task> => {
+    const prevTasks = get().tasks;
+    const existing = prevTasks.find((t) => t.id === taskId);
+    if (!existing) {
+      throw new Error('Task not found.');
+    }
+
+    const timeZone = getDeviceTimezone();
+    const routine = useEnergyStore.getState().activeRoutineAtom;
+    const { updates, startUtcIso, endUtcIso } = buildTaskEditPatch(
+      existing,
+      input,
+      routine,
+      timeZone
+    );
+
+    const calendarStore = useCalendarStore.getState();
+    const calEventId = existing.scheduledEventId || `event-task-${existing.id}`;
+    const prevCalEvent = calendarStore.events.find((e) => e.id === calEventId);
+
+    const optimistic: Task = {
+      ...existing,
+      ...updates,
+      updatedAt: new Date().toISOString(),
+    };
+    const nextTasks = prevTasks.map((t) => (t.id === taskId ? optimistic : t));
+    set({ tasks: nextTasks, lastError: null });
+    await tasksPersistence.save(nextTasks);
+
+    let calPersistedOk = true;
+    try {
+      if (startUtcIso && endUtcIso) {
+        const updatedEvent: CalendarEvent = {
+          id: calEventId,
+          calendarId: optimistic.projectId === 'proj-personal' ? 'cal-personal' : 'cal-work',
+          source: 'internal',
+          title: optimistic.title,
+          description: optimistic.description
+            ? `${optimistic.description}\n[Task Priority: ${optimistic.priority.toUpperCase()} | Energy: ${optimistic.requiredEnergy.toUpperCase()}]`
+            : `[Task Priority: ${optimistic.priority.toUpperCase()} | Energy: ${optimistic.requiredEnergy.toUpperCase()}]`,
+          startTime: startUtcIso,
+          endTime: endUtcIso,
+          isAllDay: false,
+          category: optimistic.taskCategory || optimistic.category || 'deep_work',
+          color:
+            optimistic.priority === 'urgent'
+              ? '#EF4444'
+              : optimistic.requiredEnergy === 'high'
+                ? '#8B5CF6'
+                : '#3B82F6',
+        };
+        calendarStore.addEvent(updatedEvent);
+        calPersistedOk = await calendarService.upsertEvent(updatedEvent);
+      } else if (prevCalEvent || existing.scheduledEventId) {
+        await calendarStore.removeEvent(calEventId);
+      }
+
+      if (!calPersistedOk) {
+        throw new Error('Failed to sync calendar block for edited task.');
+      }
+
+      await taskService.updateTask(taskId, updates);
+      void lifecycleHooks.onTaskSaved?.(optimistic);
+      return optimistic;
+    } catch (err: any) {
+      set({ tasks: prevTasks, lastError: err?.message || 'Failed to save task edits.' });
+      await tasksPersistence.save(prevTasks);
+      if (prevCalEvent) {
+        calendarStore.addEvent(prevCalEvent);
+      } else {
+        useCalendarStore.setState((s) => ({
+          events: s.events.filter((e) => e.id !== calEventId),
+        }));
+      }
+      throw err;
+    }
+  },
+
+  duplicateTask: async (taskId: string): Promise<Task | null> => {
+    const source = get().tasks.find((t) => t.id === taskId);
+    if (!source) return null;
+
+    const input = buildDuplicatedTaskInput(source);
+    const created = await get().createTask(input);
+
+    if (created.scheduledStartTime && created.scheduledEndTime) {
+      const calEvent: CalendarEvent = {
+        id: `event-task-${created.id}`,
+        calendarId: created.projectId === 'proj-personal' ? 'cal-personal' : 'cal-work',
+        source: 'internal',
+        title: created.title,
+        description: created.description || undefined,
+        startTime: created.scheduledStartTime,
+        endTime: created.scheduledEndTime,
+        isAllDay: false,
+        category: created.taskCategory || created.category || 'deep_work',
+        color:
+          created.priority === 'urgent'
+            ? '#EF4444'
+            : created.requiredEnergy === 'high'
+              ? '#8B5CF6'
+              : '#3B82F6',
+      };
+      useCalendarStore.getState().addEvent(calEvent);
+      await calendarService.upsertEvent(calEvent);
+      await get().updateTask(created.id, {
+        scheduledEventId: calEvent.id,
+        scheduled_event_id: calEvent.id,
+      });
+    }
+
+    return created;
   },
 
   deleteTask: async (taskId: string) => {
     const prevTasks = get().tasks;
     const removed = prevTasks.find((t) => t.id === taskId);
-    const calEventId = removed?.scheduledEventId || `event-task-${taskId}`;
+    if (!removed) return;
+
+    const calEventId = removed.scheduledEventId || `event-task-${taskId}`;
     const prevCalEvent = useCalendarStore.getState().events.find((e) => e.id === calEventId);
 
     const updated = prevTasks.filter((t) => t.id !== taskId);
-    set({ tasks: updated, lastError: null });
+    clearUndoDeleteTimer();
+    const expiresAt = Date.now() + 5000;
+    set({
+      tasks: updated,
+      lastError: null,
+      recentlyDeletedTask: { task: removed, calendarEvent: prevCalEvent, expiresAt },
+    });
     await tasksPersistence.save(updated);
+
+    undoDeleteTimer = setTimeout(() => {
+      const currentUndo = get().recentlyDeletedTask;
+      if (currentUndo && currentUndo.task.id === taskId) {
+        set({ recentlyDeletedTask: null });
+      }
+      undoDeleteTimer = null;
+    }, 5000);
 
     try {
       await taskService.deleteTask(taskId);
       await useCalendarStore.getState().removeEvent(calEventId);
+      void lifecycleHooks.onTaskDeleted?.(removed);
     } catch (err: any) {
-      set({ tasks: prevTasks, lastError: err?.message || 'Failed to delete task' });
+      clearUndoDeleteTimer();
+      set({
+        tasks: prevTasks,
+        recentlyDeletedTask: null,
+        lastError: err?.message || 'Failed to delete task',
+      });
       await tasksPersistence.save(prevTasks);
       if (prevCalEvent) {
         useCalendarStore.getState().addEvent(prevCalEvent);
       }
       throw err;
     }
+  },
+
+  undoDeleteTask: async () => {
+    const entry = get().recentlyDeletedTask;
+    if (!entry) return;
+
+    clearUndoDeleteTimer();
+    set({ recentlyDeletedTask: null });
+
+    try {
+      const restored = await taskService.createTask({ ...entry.task });
+      const nextTasks = [restored, ...get().tasks.filter((t) => t.id !== restored.id)];
+      set({ tasks: nextTasks, lastError: null });
+      await tasksPersistence.save(nextTasks);
+
+      if (entry.calendarEvent) {
+        useCalendarStore.getState().addEvent(entry.calendarEvent);
+        await calendarService.upsertEvent(entry.calendarEvent);
+      }
+      void lifecycleHooks.onTaskSaved?.(restored);
+    } catch (err: any) {
+      set({ lastError: err?.message || 'Failed to restore deleted task' });
+    }
+  },
+
+  dismissUndoDelete: () => {
+    clearUndoDeleteTimer();
+    set({ recentlyDeletedTask: null });
   },
 
   toggleTaskCompletion: async (taskId: string) => {

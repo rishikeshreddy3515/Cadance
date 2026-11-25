@@ -20,7 +20,7 @@ interface TaskPriorityBoardProps {
 }
 
 export const TaskPriorityBoard = forwardRef<BottomSheetModal, TaskPriorityBoardProps>(
-  (_props, ref) => {
+  ({ onClose }, ref) => {
     const snapPoints = useMemo(() => ['70%', '94%'], []);
 
     // Task Store Subscriptions (Section 5.1 & Section 3.3.C)
@@ -118,14 +118,30 @@ export const TaskPriorityBoard = forwardRef<BottomSheetModal, TaskPriorityBoardP
               ) : null}
             </View>
 
-            {/* Delete button */}
-            <TouchableOpacity
-              style={styles.deleteButton}
-              onPress={() => deleteTask(task.id)}
-              activeOpacity={0.7}
-            >
-              <Text style={styles.deleteText}>✕</Text>
-            </TouchableOpacity>
+            {/* Edit / Delete actions */}
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel="Edit task"
+                style={styles.deleteButton}
+                onPress={() => {
+                  onClose?.();
+                  useTaskStore.getState().requestEditTask(task);
+                }}
+                activeOpacity={0.7}
+              >
+                <Text style={[styles.deleteText, { color: '#38BDF8', fontSize: 13 }]}>✎</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel="Delete task"
+                style={styles.deleteButton}
+                onPress={() => deleteTask(task.id)}
+                activeOpacity={0.7}
+              >
+                <Text style={styles.deleteText}>✕</Text>
+              </TouchableOpacity>
+            </View>
           </View>
 
           {/* Metadata badges and schedule button */}

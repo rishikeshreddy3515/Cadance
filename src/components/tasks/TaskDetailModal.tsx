@@ -20,6 +20,8 @@ interface TaskDetailModalProps {
   visible: boolean;
   onClose: () => void;
   onReschedule?: (task: Task) => void;
+  onEdit?: (task: Task) => void;
+  onDuplicate?: (task: Task) => void;
 }
 
 export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
@@ -27,9 +29,14 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
   visible,
   onClose,
   onReschedule,
+  onEdit,
+  onDuplicate,
 }) => {
   const { theme, isDark } = useTheme();
-  const { toggleTaskCompletion, deleteTask } = useTaskStore();
+  const toggleTaskCompletion = useTaskStore((s) => s.toggleTaskCompletion);
+  const deleteTask = useTaskStore((s) => s.deleteTask);
+  const duplicateTask = useTaskStore((s) => s.duplicateTask);
+  const requestEditTask = useTaskStore((s) => s.requestEditTask);
 
   if (!task) return null;
 
@@ -208,9 +215,11 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
             </View>
           </TiltCard3D>
 
-          {/* Action Buttons Row */}
+          {/* Primary & Secondary Action Buttons */}
           <View style={styles.actionsRow}>
             <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel={task.isCompleted ? 'Mark task incomplete' : 'Mark task complete'}
               style={[
                 styles.actionBtn,
                 styles.completeBtn,
@@ -232,27 +241,79 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
               </Text>
             </TouchableOpacity>
 
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel="Edit task"
+              style={[
+                styles.actionBtn,
+                styles.deleteBtn,
+                { borderColor: theme.border, backgroundColor: theme.primarySurface },
+              ]}
+              onPress={() => {
+                onClose();
+                if (onEdit) {
+                  onEdit(task);
+                } else {
+                  requestEditTask(task);
+                }
+              }}
+              activeOpacity={0.8}
+            >
+              <Text style={[styles.actionBtnText, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
+                Edit
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel="Duplicate task"
+              style={[
+                styles.actionBtn,
+                styles.deleteBtn,
+                { borderColor: theme.border, backgroundColor: theme.primarySurface },
+              ]}
+              onPress={() => {
+                if (onDuplicate) {
+                  onDuplicate(task);
+                } else {
+                  void duplicateTask(task.id);
+                }
+                onClose();
+              }}
+              activeOpacity={0.8}
+            >
+              <Text style={[styles.actionBtnText, { color: theme.secondaryText, fontFamily: FONTS.urbanistSemiBold }]}>
+                Duplicate
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          <View style={[styles.actionsRow, { marginTop: 10 }]}>
             {onReschedule && !task.isCompleted && (
               <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel="Auto-slot task"
                 style={[
                   styles.actionBtn,
                   styles.deleteBtn,
-                  { borderColor: theme.border, backgroundColor: theme.primarySurface },
+                  { flex: 1, borderColor: theme.border, backgroundColor: theme.primarySurface },
                 ]}
                 onPress={() => onReschedule(task)}
                 activeOpacity={0.8}
               >
                 <Text style={[styles.actionBtnText, { color: theme.primaryOlive, fontFamily: FONTS.urbanistSemiBold }]}>
-                  Auto-Slot
+                  ✨ Auto-Slot
                 </Text>
               </TouchableOpacity>
             )}
 
             <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel="Delete task"
               style={[
                 styles.actionBtn,
                 styles.deleteBtn,
-                { borderColor: 'rgba(239, 68, 68, 0.4)', backgroundColor: 'rgba(239, 68, 68, 0.1)' },
+                { flex: 1, borderColor: 'rgba(239, 68, 68, 0.4)', backgroundColor: 'rgba(239, 68, 68, 0.1)' },
               ]}
               onPress={handleDelete}
               activeOpacity={0.8}

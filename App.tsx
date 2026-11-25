@@ -41,8 +41,10 @@ import { CircadianRhythmScreen } from './src/screens/CircadianRhythmScreen';
 import { ProfileScreen } from './src/screens/ProfileScreen';
 import { AuthScreen } from './src/screens/AuthScreen';
 
-// AI Trigger Modal
+// AI Trigger Modal & Global Undo Snackbar
 import { AskCadenceModal } from './src/components/ai/AskCadenceModal';
+import { UndoDeleteSnackbar } from './src/components/common/UndoDeleteSnackbar';
+import type { Task } from './src/types/task';
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -55,6 +57,8 @@ export default function App() {
   const setCurrentRouteName = useSystemStore((s) => s.setCurrentRouteName);
   const hydrateEnergy = useEnergyStore((s) => s.hydrate);
   const hydrateTasks = useTaskStore((s) => s.hydrate);
+  const editingTaskRequest = useTaskStore((s) => s.editingTaskRequest);
+  const requestEditTask = useTaskStore((s) => s.requestEditTask);
   const hydrateCalendar = useCalendarStore((s) => s.hydrate);
 
   const [fontsLoaded] = useFonts({
@@ -73,6 +77,7 @@ export default function App() {
   const [showCircadianDetail, setShowCircadianDetail] = useState(false);
   const [showConnectModal, setShowConnectModal] = useState(false);
   const [showNewTaskModal, setShowNewTaskModal] = useState(false);
+  const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [showReplanModal, setShowReplanModal] = useState(false);
   const [replanReason, setReplanReason] = useState<string | undefined>(undefined);
   const [showAiModal, setShowAiModal] = useState(false);
@@ -100,6 +105,7 @@ export default function App() {
       }
       if (showNewTaskModal) {
         setShowNewTaskModal(false);
+        setEditingTask(null);
         return true;
       }
       if (currentTab === 'Energy' && showCircadianDetail) {
@@ -123,6 +129,14 @@ export default function App() {
     showCircadianDetail,
     hasCompletedOnboarding,
   ]);
+
+  useEffect(() => {
+    if (editingTaskRequest) {
+      setEditingTask(editingTaskRequest);
+      setShowNewTaskModal(true);
+      requestEditTask(null);
+    }
+  }, [editingTaskRequest, requestEditTask]);
 
   // If deep link or OTP auth finishes in background while Auth overlay is open, sync cleanly
   useEffect(() => {
@@ -289,7 +303,14 @@ export default function App() {
                   onNavigateTab={handleTabChange}
                   onOpenEnergyCurve={handleOpenEnergyCurve}
                   onOpenConnect={() => setShowConnectModal(true)}
-                  onAddTask={() => setShowNewTaskModal(true)}
+                  onAddTask={() => {
+                    setEditingTask(null);
+                    setShowNewTaskModal(true);
+                  }}
+                  onEditTask={(task) => {
+                    setEditingTask(task);
+                    setShowNewTaskModal(true);
+                  }}
                   onReplan={(reason) => {
                     setReplanReason(reason);
                     setShowReplanModal(true);
@@ -303,7 +324,14 @@ export default function App() {
               {/* Screen 6: Tasks & Backlog */}
               {currentTab === 'Tasks' && (
                 <TasksScreen
-                  onAddTask={() => setShowNewTaskModal(true)}
+                  onAddTask={() => {
+                    setEditingTask(null);
+                    setShowNewTaskModal(true);
+                  }}
+                  onEditTask={(task) => {
+                    setEditingTask(task);
+                    setShowNewTaskModal(true);
+                  }}
                   onNavigateTab={handleTabChange}
                   onLongPressAi={() => setShowAiModal(true)}
                 />
@@ -344,17 +372,25 @@ export default function App() {
                 </View>
               )}
 
-              {/* Screen 3: New Task Modal */}
+              {/* Screen 3: New / Edit Task Modal */}
               {showNewTaskModal && (
                 <View style={StyleSheet.absoluteFill}>
                   <NewTaskScreen
-                    onClose={() => setShowNewTaskModal(false)}
+                    editingTask={editingTask}
+                    onClose={() => {
+                      setShowNewTaskModal(false);
+                      setEditingTask(null);
+                    }}
                     onScheduled={() => {
                       setShowNewTaskModal(false);
+                      setEditingTask(null);
                     }}
                   />
                 </View>
               )}
+
+              {/* Global Undo Delete Task Snackbar */}
+              <UndoDeleteSnackbar />
 
               {/* Screen 4: AI Replan Modal */}
               {showReplanModal && (

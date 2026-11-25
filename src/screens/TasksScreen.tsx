@@ -8,6 +8,7 @@ import {
   StatusBar,
   ScrollView,
   Platform,
+  Alert,
 } from 'react-native';
 import { useTheme } from '../theme/useTheme';
 import { FONTS } from '../theme/typography';
@@ -22,17 +23,44 @@ import { getDeviceTimezone, utcIsoToLocalParts } from '../utils/timezone';
 
 interface TasksScreenProps {
   onAddTask?: () => void;
+  onEditTask?: (task: Task) => void;
   onNavigateTab?: (tab: NavTab) => void;
   onLongPressAi?: () => void;
 }
 
 export const TasksScreen: React.FC<TasksScreenProps> = ({
   onAddTask,
+  onEditTask,
   onNavigateTab,
   onLongPressAi,
 }) => {
   const { theme, isDark, toggleTheme } = useTheme();
-  const { tasks, toggleTaskCompletion, fetchTasks, scheduleTaskToTimeline } = useTaskStore();
+  const tasks = useTaskStore((s) => s.tasks);
+  const toggleTaskCompletion = useTaskStore((s) => s.toggleTaskCompletion);
+  const fetchTasks = useTaskStore((s) => s.fetchTasks);
+  const scheduleTaskToTimeline = useTaskStore((s) => s.scheduleTaskToTimeline);
+  const duplicateTask = useTaskStore((s) => s.duplicateTask);
+  const deleteTask = useTaskStore((s) => s.deleteTask);
+
+  const openTaskActions = (task: Task) => {
+    const buttons: { text: string; style?: 'default' | 'cancel' | 'destructive'; onPress?: () => void }[] = [
+      { text: 'Edit', onPress: () => onEditTask?.(task) },
+      { text: 'Duplicate', onPress: () => { void duplicateTask(task.id); } },
+    ];
+    if (!task.isCompleted) {
+      buttons.push({
+        text: 'Auto-Slot',
+        onPress: () => { void scheduleTaskToTimeline(task.id); },
+      });
+    }
+    buttons.push({
+      text: 'Delete',
+      style: 'destructive',
+      onPress: () => { void deleteTask(task.id); },
+    });
+    buttons.push({ text: 'Cancel', style: 'cancel' });
+    Alert.alert(task.title, 'Choose an action', buttons);
+  };
 
   const [selectedFilter, setSelectedFilter] = useState<string>('all');
   const [viewingTask, setViewingTask] = useState<Task | null>(null);
@@ -342,7 +370,7 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
                   : null;
 
                 return (
-                  <View
+                  <TouchableOpacity
                     key={t.id}
                     style={[
                       styles.taskCard,
@@ -352,6 +380,9 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
                         opacity: t.isCompleted ? 0.6 : 1,
                       },
                     ]}
+                    onPress={() => setViewingTask(t)}
+                    onLongPress={() => openTaskActions(t)}
+                    activeOpacity={0.85}
                   >
                     <TouchableOpacity
                       style={[
@@ -369,11 +400,7 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
                       )}
                     </TouchableOpacity>
 
-                    <TouchableOpacity
-                      style={styles.taskMiddle}
-                      onPress={() => setViewingTask(t)}
-                      activeOpacity={0.75}
-                    >
+                    <View style={styles.taskMiddle}>
                       <Text
                         style={[
                           styles.taskTitle,
@@ -393,14 +420,24 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
                           {spec.label} · <Text style={{ fontFamily: FONTS.dotoBold }}>{t.estimatedDurationMinutes}</Text> min
                         </Text>
                       </View>
-                    </TouchableOpacity>
+                    </View>
 
                     {localParts && (
-                      <Text style={[styles.scheduledTimeDoto, { color: theme.text, fontFamily: FONTS.dotoBold }]}>
+                      <Text style={[styles.scheduledTimeDoto, { color: theme.text, fontFamily: FONTS.dotoBold, marginRight: 6 }]}>
                         {localParts.hhmm}
                       </Text>
                     )}
-                  </View>
+
+                    <TouchableOpacity
+                      accessibilityRole="button"
+                      accessibilityLabel={`More options for ${t.title}`}
+                      onPress={() => openTaskActions(t)}
+                      style={{ paddingHorizontal: 8, paddingVertical: 6 }}
+                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    >
+                      <Text style={{ color: theme.secondaryText, fontSize: 16, fontWeight: '700' }}>⋮</Text>
+                    </TouchableOpacity>
+                  </TouchableOpacity>
                 );
               })
             )}
@@ -418,6 +455,10 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
           visible={Boolean(liveViewingTask)}
           onClose={() => setViewingTask(null)}
           onReschedule={handleRescheduleFromDetail}
+          onEdit={(task) => onEditTask?.(task)}
+          onDuplicate={(task) => {
+            void duplicateTask(task.id);
+          }}
         />
       </SafeAreaView>
     </View>

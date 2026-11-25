@@ -25,12 +25,15 @@ import { syncService, IntegrationStatusSummary } from '../services/syncService';
 import { classifyEventCategory } from '../services/googleCalendar';
 import { calculateCircadianPhases } from '../engine/circadianEngine';
 import { getDeviceTimezone, getLocalTimeParts, utcIsoToLocalParts } from '../utils/timezone';
+import { TaskDetailModal } from '../components/tasks/TaskDetailModal';
+import type { Task } from '../types/task';
 
 interface TodayScreenProps {
   onNavigateTab?: (tab: NavTab) => void;
   onOpenEnergyCurve?: () => void;
   onOpenConnect?: () => void;
   onAddTask?: () => void;
+  onEditTask?: (task: Task) => void;
   onReplan?: (reason?: string) => void;
   onViewTasks?: () => void;
   onResetOnboarding?: () => void;
@@ -39,6 +42,7 @@ interface TodayScreenProps {
 
 interface UpNextItem {
   id: string;
+  taskId?: string;
   title: string;
   category: CadenceActivity;
   time: string;
@@ -50,6 +54,7 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({
   onOpenEnergyCurve,
   onOpenConnect,
   onAddTask,
+  onEditTask,
   onReplan,
   onViewTasks,
   onResetOnboarding,
@@ -57,7 +62,9 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({
 }) => {
   const { theme, isDark, toggleTheme } = useTheme();
   const { dailyBiometrics, activeRoutineAtom, currentEnergyScoreSelector } = useEnergyStore();
-  const { tasks, fetchTasks, overdueTasksCountSelector } = useTaskStore();
+  const { tasks, fetchTasks, overdueTasksCountSelector, scheduleTaskToTimeline } = useTaskStore();
+  const [viewingTaskId, setViewingTaskId] = useState<string | null>(null);
+  const viewingTask = viewingTaskId ? tasks.find((t) => t.id === viewingTaskId) || null : null;
   const { events } = useCalendarStore();
 
   const [integrationStatus, setIntegrationStatus] = useState<IntegrationStatusSummary | null>(null);
@@ -416,10 +423,22 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({
                 {upNextItems.map((item) => {
                   const spec = ACTIVITY_COLORS[item.category] || ACTIVITY_COLORS.deep_work;
                   const dotColor = isDark ? spec.dark : spec.light;
+                  const linkedTaskId = item.id.startsWith('task-') ? item.id.slice(5) : null;
 
                   return (
-                    <View
+                    <TouchableOpacity
                       key={item.id}
+                      disabled={!linkedTaskId}
+                      onPress={() => {
+                        if (linkedTaskId) setViewingTaskId(linkedTaskId);
+                      }}
+                      onLongPress={() => {
+                        if (linkedTaskId) {
+                          const target = tasks.find((t) => t.id === linkedTaskId);
+                          if (target) onEditTask?.(target);
+                        }
+                      }}
+                      activeOpacity={linkedTaskId ? 0.8 : 1}
                       style={[
                         styles.eventCard,
                         { backgroundColor: theme.primarySurface, borderColor: theme.border },
@@ -445,7 +464,7 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({
                       <Text style={[styles.eventTimeText, { color: theme.text, fontFamily: FONTS.dotoBold }]}>
                         {item.time}
                       </Text>
-                    </View>
+                    </TouchableOpacity>
                   );
                 })}
               </View>
@@ -490,6 +509,17 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({
           activeTab="Today"
           onSelectTab={(tab) => onNavigateTab?.(tab)}
           onLongPressAi={onLongPressAi}
+        />
+
+        <TaskDetailModal
+          task={viewingTask}
+          visible={Boolean(viewingTask)}
+          onClose={() => setViewingTaskId(null)}
+          onReschedule={(task) => {
+            void scheduleTaskToTimeline(task.id);
+            setViewingTaskId(null);
+          }}
+          onEdit={(task) => onEditTask?.(task)}
         />
       </SafeAreaView>
     </View>

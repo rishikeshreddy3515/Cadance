@@ -7,6 +7,7 @@ import {
 } from '@gorhom/bottom-sheet';
 import { CalendarEvent } from '../../types/calendar';
 import { useCalendarStore } from '../../store/useCalendarStore';
+import { useTaskStore } from '../../store/useTaskStore';
 
 interface EventDetailModalProps {
   event: CalendarEvent | null;
@@ -171,6 +172,39 @@ export const EventDetailModal = forwardRef<BottomSheetModal, EventDetailModalPro
                 <Text style={styles.actionButtonText}>+ 30 min</Text>
               </TouchableOpacity>
             </View>
+
+            {event.id.startsWith('event-task-') && (
+              <View style={[styles.buttonsRow, { marginTop: 10 }]}>
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  accessibilityLabel="Edit linked task"
+                  style={[styles.actionButton, { backgroundColor: '#1F3A2E', borderColor: '#38E1B0' }]}
+                  onPress={() => {
+                    const taskId = event.id.replace(/^event-task-/, '');
+                    const task = useTaskStore.getState().tasks.find((t) => t.id === taskId);
+                    onClose();
+                    if (task) {
+                      useTaskStore.getState().requestEditTask(task);
+                    }
+                  }}
+                >
+                  <Text style={[styles.actionButtonText, { color: '#38E1B0' }]}>Edit Task</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  accessibilityLabel="Duplicate linked task"
+                  style={styles.actionButton}
+                  onPress={() => {
+                    const taskId = event.id.replace(/^event-task-/, '');
+                    void useTaskStore.getState().duplicateTask(taskId);
+                    onClose();
+                  }}
+                >
+                  <Text style={styles.actionButtonText}>Duplicate</Text>
+                </TouchableOpacity>
+              </View>
+            )}
           </View>
         </BottomSheetView>
       </BottomSheetModal>

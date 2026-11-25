@@ -21,34 +21,75 @@ import { useEnergyStore } from '../store/useEnergyStore';
 import { useCalendarStore } from '../store/useCalendarStore';
 import { aiScheduler, BestSlotResult } from '../services/aiScheduler';
 import { calculateCircadianPhases } from '../engine/circadianEngine';
-import { getDeviceTimezone, getLocalTimeParts } from '../utils/timezone';
-import type { TaskPriority } from '../types/task';
+import {
+  getDeviceTimezone,
+  getLocalDateString,
+  getLocalTimeParts,
+  shiftDateString,
+  utcIsoToLocalParts,
+  zonedDateTimeToUtcIso,
+} from '../utils/timezone';
+import {
+  detectScheduleConflicts,
+  isValidDateStr,
+  isValidTimeHHMM,
+  normalizeHHMM,
+} from '../utils/taskEditing';
+import type { Task, TaskEnergyDemand, TaskPriority } from '../types/task';
 
 interface NewTaskScreenProps {
+  editingTask?: Task | null;
   onClose?: () => void;
   onScheduled?: (taskTitle: string) => void;
 }
 
 export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
+  editingTask,
   onClose,
   onScheduled,
 }) => {
   const { theme, isDark } = useTheme();
-  const { tasks, createTask, scheduleTaskToTimeline } = useTaskStore();
-  const { activeRoutineAtom, dailyBiometrics, selectedEnergyBoostOptionsAtom } = useEnergyStore();
+  const tasks = useTaskStore((s) => s.tasks);
+  const projects = useTaskStore((s) => s.projects);
+  const labels = useTaskStore((s) => s.labels);
+  const createTask = useTaskStore((s) => s.createTask);
+  const editTask = useTaskStore((s) => s.editTask);
+  const scheduleTaskToTimeline = useTaskStore((s) => s.scheduleTaskToTimeline);
+  const activeRoutineAtom = useEnergyStore((s) => s.activeRoutineAtom);
+  const dailyBiometrics = useEnergyStore((s) => s.dailyBiometrics);
+  const selectedEnergyBoostOptionsAtom = useEnergyStore((s) => s.selectedEnergyBoostOptionsAtom);
   const calendarEvents = useCalendarStore((s) => s.events);
 
-  const [title, setTitle] = useState('');
-  const [description, setDescription] = useState('');
-  const [selectedActivity, setSelectedActivity] = useState<CadenceActivity>('deep_work');
-  const [durationMinutes, setDurationMinutes] = useState(45);
-  const [priority, setPriority] = useState<TaskPriority>('high');
-  const [customTime, setCustomTime] = useState<string>('');
+  const timeZone = getDeviceTimezone();
+  const todayStr = getLocalDateString(new Date(), timeZone);
+  const tomorrowStr = shiftDateString(todayStr, 1);
+
+  const initialScheduledParts = useMemo(() => {
+    const raw = editingTask?.scheduledStartTime || editingTask?.scheduled_start;
+    return raw ? utcIsoToLocalParts(raw, timeZone) : null;
+  }, [editingTask, timeZone]);
+
+  const [title, setTitle] = useState(editingTask?.title || '');
+  const [description, setDescription] = useState(editingTask?.description || '');
+  const [selectedActivity, setSelectedActivity] = useState<CadenceActivity>(
+    (editingTask?.taskCategory || editingTask?.category || 'deep_work') as CadenceActivity
+  );
+  const [durationMinutes, setDurationMinutes] = useState(
+    editingTask?.durationMinutes || editingTask?.estimatedDurationMinutes || 45
+  );
+  const [priority, setPriority] = useState<TaskPriority>(editingTask?.priority || 'high');
+  const [requiredEnergy, setRequiredEnergy] = useState<TaskEnergyDemand>(
+    editingTask?.requiredEnergy || 'high'
+  );
+  const [projectId, setProjectId] = useState<string>(editingTask?.projectId || 'proj-work');
+  const [labelIds, setLabelIds] = useState<string[]>(editingTask?.labelIds || []);
+  const [scheduledDate, setScheduledDate] = useState<string>(
+    initialScheduledParts?.dateStr || editingTask?.dueDate || todayStr
+  );
+  const [customTime, setCustomTime] = useState<string>(initialScheduledParts?.hhmm || '');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [isAiFetching, setIsAiFetching] = useState(false);
-
-  const timeZone = getDeviceTimezone();
   const phases = useMemo(() => calculateCircadianPhases(activeRoutineAtom), [activeRoutineAtom]);
 
   // Combine tasks and calendar events as occupied context
@@ -57,6 +98,7 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
       ...tasks
         .filter((t) => !t.isCompleted && t.scheduledStartTime)
         .map((t) => ({
+          id: t.id,
           title: t.title,
           startTime: t.scheduledStartTime,
           endTime: t.scheduledEndTime,
@@ -67,6 +109,7 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
       ...calendarEvents
         .filter((ev) => !ev.isAllDay)
         .map((ev) => ({
+          id: ev.id,
           title: ev.title,
           startTime: ev.startTime,
           endTime: ev.endTime,
@@ -81,8 +124,8 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
       taskTitle: title.trim() || 'Task',
       category: selectedActivity,
       durationMinutes,
-      currentDate: nowParts.dateStr,
-      nowMinutes: nowParts.minutesFromMidnight,
+      currentDate: isValidDateStr(scheduledDate) ? scheduledDate : nowParts.dateStr,
+      nowMinutes: scheduledDate === nowParts.dateStr ? nowParts.minutesFromMidnight : 0,
       timeZone,
       routine: activeRoutineAtom,
       biometrics: dailyBiometrics,
@@ -96,26 +139,29 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
     dailyBiometrics,
     selectedEnergyBoostOptionsAtom,
     occupiedSlots,
+    scheduledDate,
     timeZone,
     title,
   ]);
 
   const [aiOverrideSlot, setAiOverrideSlot] = useState<BestSlotResult | null>(null);
 
-  // Debounced AI enhancement triggered ONLY when activity or duration changes (never burns quota on keystrokes)
+  // Debounced AI enhancement triggered ONLY when creating or explicitly changed (not initial edit load)
   useEffect(() => {
+    if (editingTask) return;
     let isMounted = true;
     const timer = setTimeout(async () => {
       if (!isMounted) return;
       setIsAiFetching(true);
       try {
         const nowParts = getLocalTimeParts(new Date(), timeZone);
+        const targetDate = isValidDateStr(scheduledDate) ? scheduledDate : nowParts.dateStr;
         const result = await aiScheduler.getBestSlot({
           taskTitle: title.trim() || `${selectedActivity.replace('_', ' ')} block`,
           category: selectedActivity,
           durationMinutes,
-          currentDate: nowParts.dateStr,
-          nowMinutes: nowParts.minutesFromMidnight,
+          currentDate: targetDate,
+          nowMinutes: targetDate === nowParts.dateStr ? nowParts.minutesFromMidnight : 0,
           timeZone,
           routine: activeRoutineAtom,
           biometrics: dailyBiometrics,
@@ -143,21 +189,34 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
       clearTimeout(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedActivity, durationMinutes, activeRoutineAtom]);
+  }, [selectedActivity, durationMinutes, activeRoutineAtom, editingTask]);
 
   const activeBestSlot = aiOverrideSlot || deterministicSlot;
-  const chosenTime = customTime || activeBestSlot.suggested_start_time || '09:00';
+  const chosenTime = customTime.trim() || activeBestSlot.suggested_start_time || '09:00';
+
+  const conflictResult = useMemo(() => {
+    if (!isValidDateStr(scheduledDate) || !isValidTimeHHMM(chosenTime)) {
+      return { hasConflict: false, conflictingTitles: [], summary: null };
+    }
+    const cleanTime = normalizeHHMM(chosenTime);
+    const startUtcIso = zonedDateTimeToUtcIso(scheduledDate, cleanTime, timeZone);
+    const excludeIds = editingTask
+      ? [editingTask.id, editingTask.scheduledEventId || `event-task-${editingTask.id}`]
+      : [];
+    return detectScheduleConflicts(startUtcIso, durationMinutes, occupiedSlots, excludeIds, timeZone);
+  }, [scheduledDate, chosenTime, durationMinutes, occupiedSlots, editingTask, timeZone]);
 
   const handleManualAiRefresh = async () => {
     setIsAiFetching(true);
     try {
       const nowParts = getLocalTimeParts(new Date(), timeZone);
+      const targetDate = isValidDateStr(scheduledDate) ? scheduledDate : nowParts.dateStr;
       const res = await aiScheduler.getBestSlot({
         taskTitle: title.trim() || `${selectedActivity.replace('_', ' ')} block`,
         category: selectedActivity,
         durationMinutes,
-        currentDate: nowParts.dateStr,
-        nowMinutes: nowParts.minutesFromMidnight,
+        currentDate: targetDate,
+        nowMinutes: targetDate === nowParts.dateStr ? nowParts.minutesFromMidnight : 0,
         timeZone,
         routine: activeRoutineAtom,
         biometrics: dailyBiometrics,
@@ -200,30 +259,55 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
       return;
     }
 
+    const cleanDate = scheduledDate.trim();
+    if (!isValidDateStr(cleanDate)) {
+      setFormError('Please enter a valid date (YYYY-MM-DD).');
+      return;
+    }
+
+    if (useAiSlot && !isValidTimeHHMM(chosenTime)) {
+      setFormError('Please enter a valid 24-hour time (HH:MM).');
+      return;
+    }
+
     setFormError(null);
     setIsSubmitting(true);
     try {
-      const today = getLocalTimeParts(new Date(), timeZone).dateStr;
-      const task = await createTask({
-        title: finalTitle,
-        description: description.trim() || undefined,
-        priority,
-        requiredEnergy:
-          selectedActivity === 'deep_work' || selectedActivity === 'learning'
-            ? 'high'
-            : selectedActivity === 'recovery' || selectedActivity === 'administration'
-            ? 'low'
-            : 'medium',
-        estimatedDurationMinutes: durationMinutes,
-        durationMinutes,
-        taskCategory: selectedActivity,
-        dueDate: today,
-        labelIds: [],
-        source: activeBestSlot.source === 'ai' && useAiSlot && !customTime ? 'ai' : 'manual',
-      });
+      const normalizedTime = useAiSlot ? normalizeHHMM(chosenTime) : undefined;
 
-      if (useAiSlot) {
-        await scheduleTaskToTimeline(task.id, today, chosenTime);
+      if (editingTask) {
+        await editTask(editingTask.id, {
+          title: finalTitle,
+          description: description.trim() || undefined,
+          category: selectedActivity,
+          priority,
+          requiredEnergy,
+          projectId,
+          labelIds,
+          durationMinutes,
+          dueDate: cleanDate,
+          scheduledDate: cleanDate,
+          scheduledTime: normalizedTime,
+          isScheduled: useAiSlot,
+        });
+      } else {
+        const task = await createTask({
+          title: finalTitle,
+          description: description.trim() || undefined,
+          priority,
+          requiredEnergy,
+          projectId,
+          labelIds,
+          estimatedDurationMinutes: durationMinutes,
+          durationMinutes,
+          taskCategory: selectedActivity,
+          dueDate: cleanDate,
+          source: activeBestSlot.source === 'ai' && useAiSlot && !customTime ? 'ai' : 'manual',
+        });
+
+        if (useAiSlot && normalizedTime) {
+          await scheduleTaskToTimeline(task.id, cleanDate, normalizedTime);
+        }
       }
 
       onScheduled?.(finalTitle);
@@ -248,7 +332,7 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
               CADENCE
             </Text>
             <Text style={[styles.navTitle, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
-              New Task
+              {editingTask ? 'Edit Task' : 'New Task'}
             </Text>
           </View>
 
@@ -495,6 +579,208 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
             </View>
           </View>
 
+          {/* 5b. Energy Demand, Project & Labels */}
+          <View style={styles.section}>
+            <Text style={[styles.fieldLabel, { color: theme.secondaryText, fontFamily: FONTS.urbanistSemiBold }]}>
+              ENERGY DEMAND
+            </Text>
+            <View style={styles.priorityRow}>
+              {(['low', 'medium', 'high'] as const).map((level) => {
+                const isSelected = requiredEnergy === level;
+                return (
+                  <TouchableOpacity
+                    key={level}
+                    style={[
+                      styles.priorityBtn,
+                      {
+                        backgroundColor: isSelected ? theme.primaryOlive : theme.primarySurface,
+                        borderColor: isSelected ? theme.primaryOlive : theme.border,
+                      },
+                    ]}
+                    onPress={() => setRequiredEnergy(level)}
+                    activeOpacity={0.8}
+                  >
+                    <Text
+                      style={[
+                        styles.priorityText,
+                        {
+                          color: isSelected ? '#0A0B0D' : theme.secondaryText,
+                          fontFamily: isSelected ? FONTS.urbanistBold : FONTS.urbanistMedium,
+                          textTransform: 'capitalize',
+                        },
+                      ]}
+                    >
+                      {level}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            <Text style={[styles.fieldLabel, { color: theme.secondaryText, fontFamily: FONTS.urbanistSemiBold, marginTop: 14 }]}>
+              PROJECT & LABELS
+            </Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.activitiesRow}>
+              {projects.map((proj) => {
+                const isSelected = projectId === proj.id;
+                return (
+                  <TouchableOpacity
+                    key={proj.id}
+                    style={[
+                      styles.timePresetChip,
+                      {
+                        backgroundColor: isSelected ? proj.color : theme.primarySurface,
+                        borderColor: isSelected ? proj.color : theme.border,
+                      },
+                    ]}
+                    onPress={() => setProjectId(proj.id)}
+                    activeOpacity={0.8}
+                  >
+                    <Text
+                      style={[
+                        styles.timePresetText,
+                        { color: isSelected ? '#FFFFFF' : theme.secondaryText },
+                      ]}
+                    >
+                      {proj.name}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+              {labels.map((lbl) => {
+                const isSelected = labelIds.includes(lbl.id);
+                return (
+                  <TouchableOpacity
+                    key={lbl.id}
+                    style={[
+                      styles.timePresetChip,
+                      {
+                        backgroundColor: isSelected ? `${lbl.color}30` : theme.secondarySurface,
+                        borderColor: isSelected ? lbl.color : theme.border,
+                      },
+                    ]}
+                    onPress={() =>
+                      setLabelIds((prev) =>
+                        prev.includes(lbl.id) ? prev.filter((id) => id !== lbl.id) : [...prev, lbl.id]
+                      )
+                    }
+                    activeOpacity={0.8}
+                  >
+                    <Text
+                      style={[
+                        styles.timePresetText,
+                        { color: isSelected ? lbl.color : theme.secondaryText },
+                      ]}
+                    >
+                      #{lbl.name}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          </View>
+
+          {/* 5c. Schedule Date & Time */}
+          <View style={styles.section}>
+            <Text style={[styles.fieldLabel, { color: theme.secondaryText, fontFamily: FONTS.urbanistSemiBold }]}>
+              DATE & TIME
+            </Text>
+            <View style={{ flexDirection: 'row', gap: 8, marginBottom: 10 }}>
+              <TouchableOpacity
+                style={[
+                  styles.timePresetChip,
+                  {
+                    backgroundColor: scheduledDate === todayStr ? theme.primaryOlive : theme.primarySurface,
+                    borderColor: scheduledDate === todayStr ? theme.primaryOlive : theme.border,
+                  },
+                ]}
+                onPress={() => setScheduledDate(todayStr)}
+              >
+                <Text style={[styles.timePresetText, { color: scheduledDate === todayStr ? '#0A0B0D' : theme.text }]}>
+                  Today
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[
+                  styles.timePresetChip,
+                  {
+                    backgroundColor: scheduledDate === tomorrowStr ? theme.primaryOlive : theme.primarySurface,
+                    borderColor: scheduledDate === tomorrowStr ? theme.primaryOlive : theme.border,
+                  },
+                ]}
+                onPress={() => setScheduledDate(tomorrowStr)}
+              >
+                <Text style={[styles.timePresetText, { color: scheduledDate === tomorrowStr ? '#0A0B0D' : theme.text }]}>
+                  Tomorrow
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <View
+                style={[
+                  styles.inputWrapper,
+                  {
+                    flex: 1.3,
+                    height: 46,
+                    backgroundColor: isDark ? 'rgba(24, 30, 22, 0.8)' : 'rgba(252, 251, 247, 0.9)',
+                    borderColor: theme.border,
+                  },
+                ]}
+              >
+                <TextInput
+                  style={[styles.titleInput, { fontSize: 14, color: theme.text, fontFamily: FONTS.dotoBold }]}
+                  value={scheduledDate}
+                  onChangeText={setScheduledDate}
+                  placeholder="YYYY-MM-DD"
+                  placeholderTextColor={theme.secondaryText}
+                  autoCapitalize="none"
+                />
+              </View>
+
+              <View
+                style={[
+                  styles.inputWrapper,
+                  {
+                    flex: 1,
+                    height: 46,
+                    backgroundColor: isDark ? 'rgba(24, 30, 22, 0.8)' : 'rgba(252, 251, 247, 0.9)',
+                    borderColor: theme.border,
+                  },
+                ]}
+              >
+                <TextInput
+                  style={[styles.titleInput, { fontSize: 14, color: theme.text, fontFamily: FONTS.dotoBold }]}
+                  value={customTime}
+                  onChangeText={setCustomTime}
+                  placeholder={activeBestSlot.suggested_start_time || '09:00'}
+                  placeholderTextColor={theme.secondaryText}
+                  keyboardType="numbers-and-punctuation"
+                  autoCapitalize="none"
+                />
+              </View>
+            </View>
+
+            {conflictResult.hasConflict && conflictResult.summary ? (
+              <View
+                style={{
+                  marginTop: 10,
+                  backgroundColor: 'rgba(245, 158, 11, 0.14)',
+                  borderColor: 'rgba(245, 158, 11, 0.45)',
+                  borderWidth: 1,
+                  borderRadius: 12,
+                  paddingHorizontal: 12,
+                  paddingVertical: 8,
+                }}
+              >
+                <Text style={{ color: '#FBBF24', fontSize: 12, fontFamily: FONTS.urbanistSemiBold }}>
+                  ⚠ {conflictResult.summary}
+                </Text>
+              </View>
+            ) : null}
+          </View>
+
           {/* 6. Recommended Best Slot Card */}
           <View
             style={[
@@ -598,14 +884,18 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
                 <ActivityIndicator color="#0A0B0D" />
               ) : (
                 <Text style={[styles.primaryCtaText, { fontFamily: FONTS.urbanistBold }]}>
-                  Schedule for {chosenTime}
+                  {editingTask
+                    ? conflictResult.hasConflict
+                      ? `Save Changes at ${chosenTime} (Conflict)`
+                      : `Save Changes (${chosenTime})`
+                    : `Schedule for ${chosenTime}`}
                 </Text>
               )}
             </TouchableOpacity>
 
             <TouchableOpacity
               accessibilityRole="button"
-              accessibilityLabel="Save task to backlog unscheduled"
+              accessibilityLabel={editingTask ? 'Move task to backlog unscheduled' : 'Save task to backlog unscheduled'}
               style={[
                 styles.secondaryCtaBtn,
                 { borderColor: theme.border, backgroundColor: theme.primarySurface },
@@ -616,7 +906,7 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
               activeOpacity={0.85}
             >
               <Text style={[styles.secondaryCtaText, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
-                Save to Backlog (Unscheduled)
+                {editingTask ? 'Move to Backlog (Unscheduled)' : 'Save to Backlog (Unscheduled)'}
               </Text>
             </TouchableOpacity>
           </View>

@@ -55,7 +55,7 @@ export function buildTaskDbUpdatePayload(
 ): Record<string, any> {
   const dbPayload: Record<string, any> = {};
   if (updates.title !== undefined) dbPayload.title = updates.title;
-  if (updates.description !== undefined) dbPayload.description = updates.description;
+  if ('description' in updates) dbPayload.description = updates.description || null;
   if (updates.projectId !== undefined) dbPayload.project_id = updates.projectId;
   if (updates.labelIds !== undefined) dbPayload.label_ids = updates.labelIds;
   if (updates.priority !== undefined) {
@@ -69,19 +69,25 @@ export function buildTaskDbUpdatePayload(
   if (updates.actualMinutes !== undefined) dbPayload.actual_minutes = updates.actualMinutes;
   if (updates.dueDate !== undefined) dbPayload.due_date = updates.dueDate;
   if (updates.dueAt !== undefined) dbPayload.due_at = normalizeTimestampForDb(updates.dueAt, timeZone);
-  if (updates.scheduledEventId !== undefined) dbPayload.scheduled_event_id = updates.scheduledEventId;
+  if ((updates as any).clearSchedule === true) {
+    dbPayload.scheduled_event_id = null;
+    dbPayload.scheduled_start = null;
+    dbPayload.scheduled_end = null;
+  } else if (updates.scheduledEventId !== undefined) {
+    dbPayload.scheduled_event_id = updates.scheduledEventId;
+  }
   if (updates.isCompleted !== undefined || updates.is_completed !== undefined) {
     const comp = updates.isCompleted ?? updates.is_completed;
     dbPayload.is_completed = comp;
     dbPayload.completed_at = comp ? new Date().toISOString() : null;
   }
-  if (updates.scheduledStartTime !== undefined || updates.scheduled_start !== undefined) {
+  if ((updates as any).clearSchedule !== true && (updates.scheduledStartTime !== undefined || updates.scheduled_start !== undefined)) {
     dbPayload.scheduled_start = normalizeTimestampForDb(
       updates.scheduledStartTime || updates.scheduled_start,
       timeZone
     );
   }
-  if (updates.scheduledEndTime !== undefined || updates.scheduled_end !== undefined) {
+  if ((updates as any).clearSchedule !== true && (updates.scheduledEndTime !== undefined || updates.scheduled_end !== undefined)) {
     dbPayload.scheduled_end = normalizeTimestampForDb(
       updates.scheduledEndTime || updates.scheduled_end,
       timeZone
