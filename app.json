@@ -60,6 +60,13 @@
         }
       ],
       "expo-document-picker",
+      [
+        "expo-notifications",
+        {
+          "defaultChannel": "task-start",
+          "enableRemoteNotifications": false
+        }
+      ],
       "react-native-health-connect"
     ]
   }

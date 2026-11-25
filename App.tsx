@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { StyleSheet, View, ActivityIndicator, BackHandler } from 'react-native';
+import { StyleSheet, View, ActivityIndicator, BackHandler, AppState } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import * as WebBrowser from 'expo-web-browser';
+import * as Notifications from 'expo-notifications';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
 import {
@@ -20,13 +21,15 @@ import {
 
 import { useAuthStore } from './src/store/useAuthStore';
 import { useSystemStore } from './src/store/useSystemStore';
-import { useEnergyStore } from './src/store/useEnergyStore';
+import { useEnergyStore, registerEnergyLifecycleHooks } from './src/store/useEnergyStore';
 import { useTaskStore, registerTaskLifecycleHooks } from './src/store/useTaskStore';
 import { useCalendarStore } from './src/store/useCalendarStore';
 import { useTimetableStore } from './src/store/useTimetableStore';
+import { useNotificationStore } from './src/store/useNotificationStore';
 import { deviceCalendarService } from './src/services/deviceCalendar';
 import { useTheme } from './src/theme/useTheme';
 import { STORAGE_KEYS, storage } from './src/utils/storage';
+import { getDeviceTimezone } from './src/utils/timezone';
 import { NavTab } from './src/navigation/CadenceTabBar';
 import { ErrorBoundary } from './src/components/common/ErrorBoundary';
 import { supabase, getAuthenticatedSupabaseUser } from './src/api/supabaseClient';
@@ -63,6 +66,8 @@ export default function App() {
   const requestEditTask = useTaskStore((s) => s.requestEditTask);
   const hydrateCalendar = useCalendarStore((s) => s.hydrate);
   const hydrateTimetable = useTimetableStore((s) => s.hydrate);
+  const hydrateNotifications = useNotificationStore((s) => s.hydrate);
+  const replanNotifications = useNotificationStore((s) => s.replanAll);
 
   const [fontsLoaded] = useFonts({
     Urbanist_300Light,
@@ -145,11 +150,13 @@ export default function App() {
   useEffect(() => {
     if (showAuthModal && authUser && !authIsGuest && authUser.id !== 'guest-user-12345') {
       setShowAuthModal(false);
-      useEnergyStore.getState().fetchRoutine(authUser.id);
-      useEnergyStore.getState().fetchDailyBiometrics();
-      useTaskStore.getState().fetchTasks();
-      useCalendarStore.getState().fetchCalendarData();
-      useTimetableStore.getState().fetchClasses();
+      void Promise.all([
+        useEnergyStore.getState().fetchRoutine(authUser.id),
+        useEnergyStore.getState().fetchDailyBiometrics(),
+        useTaskStore.getState().fetchTasks(),
+        useCalendarStore.getState().fetchCalendarData(),
+        useTimetableStore.getState().fetchClasses(),
+      ]).then(() => replanNotifications());
     }
   }, [showAuthModal, authUser, authIsGuest]);
 
@@ -168,9 +175,17 @@ export default function App() {
                 calendar_event_id: syncRes.calendarEventId ?? undefined,
               });
             }
+            void replanNotifications();
           },
           onTaskDeleted: async (deletedTask) => {
             await deviceCalendarService.deleteEventById(deletedTask.calendarEventId);
+            void replanNotifications();
+          },
+        });
+
+        registerEnergyLifecycleHooks({
+          onRoutineSaved: () => {
+            void replanNotifications();
           },
         });
 
@@ -184,6 +199,8 @@ export default function App() {
           hydrateCalendar(),
           hydrateTimetable(),
         ]);
+
+        await hydrateNotifications();
 
         const localDone = await storage.get<boolean>(STORAGE_KEYS.hasCompletedOnboarding);
         let finalOnboardingDone = Boolean(localDone);
@@ -220,7 +237,41 @@ export default function App() {
         unsubscribe();
       }
     };
-  }, [initializeAuth, hydrateSystem, hydrateEnergy, hydrateTasks, hydrateCalendar, hydrateTimetable]);
+  }, [
+    initializeAuth,
+    hydrateSystem,
+    hydrateEnergy,
+    hydrateTasks,
+    hydrateCalendar,
+    hydrateTimetable,
+    hydrateNotifications,
+    replanNotifications,
+  ]);
+
+  useEffect(() => {
+    let lastTz = getDeviceTimezone();
+    const appSub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        const nextTz = getDeviceTimezone();
+        if (nextTz !== lastTz) {
+          lastTz = nextTz;
+        }
+        void replanNotifications();
+      }
+    });
+
+    const respSub = Notifications.addNotificationResponseReceivedListener((response) => {
+      const targetScreen = response.notification.request.content.data?.screen;
+      if (targetScreen === 'Energy' || targetScreen === 'Today' || targetScreen === 'Tasks') {
+        setCurrentTab(targetScreen);
+      }
+    });
+
+    return () => {
+      appSub.remove();
+      respSub.remove();
+    };
+  }, [replanNotifications]);
 
   useEffect(() => {
     if (hasCompletedOnboarding) {

@@ -16,6 +16,7 @@ import { DotMatrixBackground } from '../components/common/DotMatrixBackground';
 import { CadenceTabBar, NavTab } from '../navigation/CadenceTabBar';
 import { RhythmSetupModal } from '../components/energy/RhythmSetupModal';
 import { TimetableImportModal } from '../components/timetable/TimetableImportModal';
+import { NotificationSettingsModal } from '../components/notifications/NotificationSettingsModal';
 import { useAuthStore } from '../store/useAuthStore';
 import { useEnergyStore } from '../store/useEnergyStore';
 import { syncService, IntegrationStatusSummary } from '../services/syncService';
@@ -43,6 +44,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
 
   const [showRhythmModal, setShowRhythmModal] = useState(false);
   const [showTimetableModal, setShowTimetableModal] = useState(false);
+  const [showNotificationModal, setShowNotificationModal] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const [statusSummary, setStatusSummary] = useState<IntegrationStatusSummary | null>(null);
@@ -320,6 +322,19 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
               </Text>
             </TouchableOpacity>
 
+            <TouchableOpacity
+              style={[
+                styles.syncBtn,
+                { marginTop: 10, backgroundColor: theme.secondarySurface, borderColor: theme.border },
+              ]}
+              onPress={() => setShowNotificationModal(true)}
+              activeOpacity={0.8}
+            >
+              <Text style={[styles.syncBtnText, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
+                🔔 Notification & Quiet Hours Settings
+              </Text>
+            </TouchableOpacity>
+
             {onResetOnboarding && (
               <TouchableOpacity
                 style={styles.onboardingResetLink}
@@ -347,6 +362,10 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
         <TimetableImportModal
           visible={showTimetableModal}
           onClose={() => setShowTimetableModal(false)}
+        />
+        <NotificationSettingsModal
+          visible={showNotificationModal}
+          onClose={() => setShowNotificationModal(false)}
         />
       </SafeAreaView>
     </View>

@@ -21,6 +21,16 @@ import { energy } from '../engine/circadianEngine';
 import { getAuthenticatedSupabaseUser } from '../api/supabaseClient';
 import { getDeviceTimezone, getLocalDateString, getLocalTimeParts } from '../utils/timezone';
 
+export interface EnergyLifecycleHooks {
+  onRoutineSaved?: (routine: RoutineModel) => void | Promise<void>;
+}
+
+const energyLifecycleHooks: EnergyLifecycleHooks = {};
+
+export function registerEnergyLifecycleHooks(hooks: EnergyLifecycleHooks): void {
+  if (hooks.onRoutineSaved) energyLifecycleHooks.onRoutineSaved = hooks.onRoutineSaved;
+}
+
 export interface EnergyState {
   activeRoutineAtom: RoutineModel;
   boostingEnergyAtom: boolean;
@@ -150,11 +160,13 @@ export const useEnergyStore = create<EnergyState>((set, get) => ({
     const updatedRoutine: RoutineModel = { ...routine, isDefault: false };
     set({ activeRoutineAtom: updatedRoutine, lastError: null });
     await activeRoutinePersistence.save(updatedRoutine);
+    void energyLifecycleHooks.onRoutineSaved?.(updatedRoutine);
     try {
       const saved = await energyService.saveRoutine(updatedRoutine);
       if (saved && saved.id !== updatedRoutine.id) {
         set({ activeRoutineAtom: saved });
         await activeRoutinePersistence.save(saved);
+        void energyLifecycleHooks.onRoutineSaved?.(saved);
       }
     } catch (e: any) {
       set({

@@ -26,6 +26,9 @@ This file tracks items explicitly deferred outside the v1 personal-use build (`M
   - *Heart Rate Variability (RMSSD):* Derives daily RMSSD readiness summary to modulate cognitive focus capacity and explain why energy recovery is high or reduced.
   - *Privacy Note:* Only derived daily metrics (`sleep_hours`, `hrv_ms`, `resting_hr_bpm`, `readiness_score`) are synced per-user when signed in; users can wipe them anytime via "Disconnect and delete my health data".
 
+- **Phase 6 — Android Reboot Notification Persistence Note:**
+  - Cadence schedules local notifications with `expo-notifications` using inexact/default `bestEffort` OS delivery (avoiding restricted `USE_EXACT_ALARM`). Reopening Cadence automatically replans upcoming reminders on launch/resume/timezone shift; a native `BOOT_COMPLETED` BroadcastReceiver (via custom config plugin or headless task) is deferred post-v1 if notifications must survive full device reboots before app reopen.
+
 ## Observed Auth / Backend Follow-Ups (Not Modified in Feature Scope)
 
 - Supabase Edge Functions (`ai-schedule`, future `parse-timetable`) and `profiles` triggers require `npx --yes supabase db push --remote` and live secrets set on project `sdhmyrlprkwzpnqyoanm` before online features run end to end.
