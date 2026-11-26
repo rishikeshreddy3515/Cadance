@@ -67,7 +67,8 @@
           "enableRemoteNotifications": false
         }
       ],
-      "react-native-health-connect"
+      "react-native-health-connect",
+      "./plugins/withGradleMemoryConfig"
     ],
     "extra": {
       "eas": {

@@ -12,7 +12,7 @@
       },
       "android": {
         "buildType": "apk",
-        "gradleCommand": ":app:assembleDebug --max-workers=2"
+        "gradleCommand": ":app:assembleDebug --max-workers=1"
       }
     },
     "preview": {
@@ -22,13 +22,14 @@
       },
       "android": {
         "buildType": "apk",
-        "gradleCommand": ":app:assembleRelease --max-workers=2"
+        "gradleCommand": ":app:assembleRelease --max-workers=1"
       }
     },
     "production": {
       "autoIncrement": true,
       "android": {
-        "buildType": "app-bundle"
+        "buildType": "app-bundle",
+        "gradleCommand": ":app:bundleRelease --max-workers=1"
       }
     }
   },
