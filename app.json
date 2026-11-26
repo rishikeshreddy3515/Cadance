@@ -17,7 +17,9 @@
       "permissions": [
         "android.permission.health.READ_SLEEP",
         "android.permission.health.READ_HEART_RATE",
-        "android.permission.health.READ_HEART_RATE_VARIABILITY"
+        "android.permission.health.READ_HEART_RATE_VARIABILITY",
+        "android.permission.READ_CALENDAR",
+        "android.permission.WRITE_CALENDAR"
       ],
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
@@ -39,9 +41,7 @@
         "expo-build-properties",
         {
           "android": {
-            "minSdkVersion": 26,
-            "compileSdkVersion": 35,
-            "targetSdkVersion": 35
+            "minSdkVersion": 26
           }
         }
       ],
@@ -68,6 +68,11 @@
         }
       ],
       "react-native-health-connect"
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "4d8d68f5-88ab-43af-b34a-b84d0797ba0d"
+      }
+    }
   }
 }
