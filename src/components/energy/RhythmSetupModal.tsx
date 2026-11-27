@@ -6,16 +6,17 @@ import {
   Modal,
   TouchableOpacity,
   ScrollView,
-  SafeAreaView,
   ActivityIndicator,
 } from 'react-native';
 import { BlurView } from 'expo-blur';
+import { SafeAreaView } from '../common/SafeArea';
 import { useTheme } from '../../theme/useTheme';
 import { FONTS } from '../../theme/typography';
 import { useEnergyStore } from '../../store/useEnergyStore';
 import { Chronotype, RoutineModel } from '../../types/energy';
 import { calculateCircadianPhases } from '../../engine/circadianEngine';
 import { decimalHourToTime, timeToDecimalHour } from '../../utils/timezone';
+import { computeSleepDurationHours } from '../../utils/routinePersistence';
 
 interface RhythmSetupModalProps {
   visible: boolean;
@@ -97,11 +98,8 @@ const RhythmSetupModalContent: React.FC<{
   const handleSave = async () => {
     setIsSaving(true);
 
-    const wakeH = timeToDecimalHour(wakeTime);
     const sleepH = timeToDecimalHour(sleepTime);
-    let sleepDuration = wakeH - sleepH;
-    if (sleepDuration <= 0) sleepDuration += 24;
-    const targetSleep = Math.max(5, Math.min(11, Math.round(sleepDuration * 10) / 10));
+    const targetSleep = computeSleepDurationHours(wakeTime, sleepTime);
 
     const windDownStr = decimalHourToTime(sleepH - 1.0);
 
@@ -150,6 +148,8 @@ const RhythmSetupModalContent: React.FC<{
       second_wind_end: `${secondWindEnd}:00`,
       selected_boosters: activeRoutineAtom?.selected_boosters || ['CAFFEINE', 'SUNLIGHT', 'POWER_NAP'],
       isDefault: false,
+      updatedAt: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
     };
 
     setSaveError(null);

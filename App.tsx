@@ -33,6 +33,7 @@ import { STORAGE_KEYS, storage } from './src/utils/storage';
 import { getDeviceTimezone } from './src/utils/timezone';
 import { NavTab } from './src/navigation/CadenceTabBar';
 import { ErrorBoundary } from './src/components/common/ErrorBoundary';
+import { SafeAreaProvider } from './src/components/common/SafeArea';
 import { supabase, getAuthenticatedSupabaseUser } from './src/api/supabaseClient';
 
 // Screens
@@ -261,6 +262,12 @@ export default function App() {
         if (nextTz !== lastTz) {
           lastTz = nextTz;
         }
+        void getAuthenticatedSupabaseUser().then((realUser) => {
+          if (realUser) {
+            return useEnergyStore.getState().fetchRoutine(realUser.id);
+          }
+          return undefined;
+        });
         void replanNotifications();
       }
     });
@@ -341,8 +348,9 @@ export default function App() {
   }
 
   return (
-    <ErrorBoundary>
-      <GestureHandlerRootView style={[styles.rootContainer, { backgroundColor: theme.background }]}>
+    <SafeAreaProvider>
+      <ErrorBoundary>
+        <GestureHandlerRootView style={[styles.rootContainer, { backgroundColor: theme.background }]}>
         <BottomSheetModalProvider>
           <StatusBar style={isDark ? 'light' : 'dark'} />
 
@@ -519,7 +527,8 @@ export default function App() {
           )}
         </BottomSheetModalProvider>
       </GestureHandlerRootView>
-    </ErrorBoundary>
+      </ErrorBoundary>
+    </SafeAreaProvider>
   );
 }
 

@@ -191,6 +191,8 @@ export async function runGuestMigrationWithDeps(
             second_wind_end: localRoutine.secondWindEnd || '18:00',
             target_sleep_hours: localRoutine.targetSleepHours || 8,
             selected_boosters: localRoutine.selected_boosters || ['CAFFEINE', 'SUNLIGHT', 'POWER_NAP'],
+            is_default: false,
+            updated_at: localRoutine.updatedAt || new Date().toISOString(),
           });
           if (rErr) {
             hasFailures = true;

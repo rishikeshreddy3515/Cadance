@@ -34,6 +34,9 @@ export interface RoutineModel {
   selected_boosters?: string[];
   naturalWakeTime?: string;
   isDefault?: boolean;
+  updatedAt?: string;
+  updated_at?: string;
+  pendingSync?: boolean;
 }
 
 export type BiometricDataSource = 'measured' | 'estimated' | 'unavailable';

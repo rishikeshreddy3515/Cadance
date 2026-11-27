@@ -179,38 +179,7 @@ export const ensureUserSeeded = async (user: User | null): Promise<void> => {
     // 2. Migrate any locally created guest tasks/routine into this real account
     await migrateGuestDataToAccount(user.id);
 
-    // 3. Ensure public.routines row exists if migration didn't already create one
-    try {
-      const { data: routineData } = await supabase
-        .from('routines')
-        .select('id')
-        .eq('user_id', user.id)
-        .maybeSingle();
-
-      if (!routineData) {
-        await supabase.from('routines').insert({
-          user_id: user.id,
-          wake_time: '06:30:00',
-          sleep_time: '22:30:00',
-          wind_down_time: '21:30:00',
-          peak_start: '08:30:00',
-          peak_end: '11:00:00',
-          slump_start: '13:00:00',
-          slump_end: '15:30:00',
-          caffeine_cutoff: '14:00:00',
-          second_wind_start: '16:30:00',
-          second_wind_end: '18:00:00',
-          chronotype: 'MODERATE',
-          selected_boosters: ['CAFFEINE', 'SUNLIGHT', 'POWER_NAP'],
-        });
-      }
-    } catch (routineErr: any) {
-      if (typeof __DEV__ !== 'undefined' && __DEV__) {
-        console.log('[Auth] Routine seed note:', routineErr?.message);
-      }
-    }
-
-    // 4. Refresh app stores cleanly for this user
+    // 3. Refresh app stores cleanly for this user (merges routine by recency without seeding defaults over custom times)
     try {
       const [{ useEnergyStore }, { useTaskStore }, { useCalendarStore }] = await Promise.all([
         import('./useEnergyStore'),

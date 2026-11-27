@@ -20,6 +20,13 @@ import {
 import { energy } from '../engine/circadianEngine';
 import { getAuthenticatedSupabaseUser } from '../api/supabaseClient';
 import { getDeviceTimezone, getLocalDateString, getLocalTimeParts } from '../utils/timezone';
+import {
+  hasValidWakeAndSleepTimes,
+  isNonDefaultRoutine,
+  mergeRoutinesMostRecent,
+  normalizeSavedRoutine,
+  shouldIgnoreDefaultOverwrite,
+} from '../utils/routinePersistence';
 
 export interface EnergyLifecycleHooks {
   onRoutineSaved?: (routine: RoutineModel) => void | Promise<void>;
@@ -102,7 +109,18 @@ export const useEnergyStore = create<EnergyState>((set, get) => ({
         selectedBoostsPersistence.load(),
       ]);
 
-      const routine = savedRoutine || DEFAULT_ROUTINE;
+      const currentInMemory = get().activeRoutineAtom;
+      let routine = currentInMemory;
+      if (
+        savedRoutine &&
+        hasValidWakeAndSleepTimes(savedRoutine) &&
+        !shouldIgnoreDefaultOverwrite(currentInMemory, savedRoutine)
+      ) {
+        routine = normalizeSavedRoutine(savedRoutine);
+      } else if (!isNonDefaultRoutine(currentInMemory)) {
+        routine = DEFAULT_ROUTINE;
+      }
+
       const boosts = savedBoosts && savedBoosts.length > 0 ? savedBoosts : DEFAULT_BOOST_OPTIONS;
       const timelineMap = deriveTimelineSlotMap(boosts);
 
@@ -142,39 +160,96 @@ export const useEnergyStore = create<EnergyState>((set, get) => ({
   },
 
   fetchRoutine: async (userId?: string): Promise<RoutineModel> => {
+    let baseLocal = get().activeRoutineAtom;
+    if (!isNonDefaultRoutine(baseLocal)) {
+      const persisted = await activeRoutinePersistence.load();
+      if (persisted && hasValidWakeAndSleepTimes(persisted) && !shouldIgnoreDefaultOverwrite(baseLocal, persisted)) {
+        baseLocal = normalizeSavedRoutine(persisted);
+      }
+    }
+
     try {
       const remoteRoutine = await energyService.fetchRoutine(userId);
-      if (remoteRoutine) {
-        set({ activeRoutineAtom: remoteRoutine });
-        await activeRoutinePersistence.save(remoteRoutine);
-        return remoteRoutine;
+      const { routine: merged, shouldPushLocal } = mergeRoutinesMostRecent(baseLocal, remoteRoutine);
+
+      if (shouldIgnoreDefaultOverwrite(baseLocal, merged)) {
+        return baseLocal;
       }
-      return get().activeRoutineAtom;
+
+      set({ activeRoutineAtom: merged });
+      await activeRoutinePersistence.save(merged);
+
+      if (shouldPushLocal) {
+        try {
+          const pushed = await energyService.saveRoutine(merged, userId);
+          const synced = normalizeSavedRoutine({
+            ...merged,
+            ...pushed,
+            isDefault: false,
+            pendingSync: false,
+          });
+          set({ activeRoutineAtom: synced });
+          await activeRoutinePersistence.save(synced);
+          return synced;
+        } catch {
+          const pending = { ...merged, pendingSync: true };
+          set({ activeRoutineAtom: pending });
+          await activeRoutinePersistence.save(pending);
+          return pending;
+        }
+      }
+
+      return merged;
     } catch {
-      return get().activeRoutineAtom;
+      return baseLocal;
     }
   },
 
   setActiveRoutine: async (routine: RoutineModel) => {
     const prevRoutine = get().activeRoutineAtom;
-    const updatedRoutine: RoutineModel = { ...routine, isDefault: false };
+    if (shouldIgnoreDefaultOverwrite(prevRoutine, routine)) {
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const updatedRoutine = normalizeSavedRoutine({
+      ...routine,
+      isDefault: false,
+      updatedAt: routine.updatedAt || nowIso,
+      updated_at: routine.updatedAt || nowIso,
+      pendingSync: true,
+    });
+
     set({ activeRoutineAtom: updatedRoutine, lastError: null });
     await activeRoutinePersistence.save(updatedRoutine);
     void energyLifecycleHooks.onRoutineSaved?.(updatedRoutine);
+
     try {
-      const saved = await energyService.saveRoutine(updatedRoutine);
-      if (saved && saved.id !== updatedRoutine.id) {
-        set({ activeRoutineAtom: saved });
-        await activeRoutinePersistence.save(saved);
-        void energyLifecycleHooks.onRoutineSaved?.(saved);
+      const realUser = await getAuthenticatedSupabaseUser();
+      if (realUser) {
+        const saved = await energyService.saveRoutine(updatedRoutine, realUser.id);
+        const synced = normalizeSavedRoutine({
+          ...updatedRoutine,
+          ...saved,
+          isDefault: false,
+          pendingSync: false,
+          updatedAt: saved.updatedAt || updatedRoutine.updatedAt,
+          updated_at: saved.updatedAt || updatedRoutine.updatedAt,
+        });
+        set({ activeRoutineAtom: synced, lastError: null });
+        await activeRoutinePersistence.save(synced);
+        void energyLifecycleHooks.onRoutineSaved?.(synced);
+      } else {
+        const localSaved = { ...updatedRoutine, pendingSync: false };
+        set({ activeRoutineAtom: localSaved, lastError: null });
+        await activeRoutinePersistence.save(localSaved);
       }
     } catch (e: any) {
       set({
-        activeRoutineAtom: prevRoutine,
-        lastError: e?.message || 'Failed to save circadian routine to cloud',
+        activeRoutineAtom: { ...updatedRoutine, pendingSync: true },
+        lastError: e?.message || 'Saved locally; cloud sync pending',
       });
-      await activeRoutinePersistence.save(prevRoutine);
-      throw e;
+      await activeRoutinePersistence.save({ ...updatedRoutine, pendingSync: true });
     }
     await get().fetchCircadianData();
   },

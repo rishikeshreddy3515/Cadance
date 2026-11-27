@@ -4,12 +4,12 @@ import {
   View,
   Text,
   TouchableOpacity,
-  SafeAreaView,
   StatusBar,
   ScrollView,
   ActivityIndicator,
   Platform,
 } from 'react-native';
+import { SafeAreaView } from '../components/common/SafeArea';
 import { useTheme } from '../theme/useTheme';
 import { FONTS } from '../theme/typography';
 import { DotMatrixBackground } from '../components/common/DotMatrixBackground';
@@ -20,6 +20,11 @@ import { useEnergyStore } from '../store/useEnergyStore';
 import { RoutineModel } from '../types/energy';
 import { calculateCircadianPhases } from '../engine/circadianEngine';
 import { decimalHourToTime, getDeviceTimezone, timeToDecimalHour } from '../utils/timezone';
+import {
+  computeCaffeineCutoffTime,
+  computeSleepDurationHours,
+  normalizeRoutineHHMM,
+} from '../utils/routinePersistence';
 
 interface OnboardingScreenProps {
   onComplete?: () => void;
@@ -36,11 +41,21 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
   onOpenAuth,
 }) => {
   const { theme, isDark } = useTheme();
-  const { setActiveRoutine, fetchCircadianData } = useEnergyStore();
+  const { activeRoutineAtom, setActiveRoutine, fetchCircadianData } = useEnergyStore();
 
-  const [wakeTime, setWakeTime] = useState('06:30');
-  const [sleepTime, setSleepTime] = useState('22:30');
-  const [chronotypePref, setChronotypePref] = useState<ChronotypePreference>('morning');
+  const [wakeTime, setWakeTime] = useState(() =>
+    normalizeRoutineHHMM(activeRoutineAtom?.wakeTime || activeRoutineAtom?.wake_time, '06:30')
+  );
+  const [sleepTime, setSleepTime] = useState(() =>
+    normalizeRoutineHHMM(activeRoutineAtom?.sleepTime || activeRoutineAtom?.sleep_time, '22:30')
+  );
+  const [chronotypePref, setChronotypePref] = useState<ChronotypePreference>(() =>
+    activeRoutineAtom?.chronotype === 'EARLY_BIRD'
+      ? 'morning'
+      : activeRoutineAtom?.chronotype === 'NIGHT_OWL'
+      ? 'evening'
+      : 'afternoon'
+  );
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
@@ -55,7 +70,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
   const calculatedWindows = useMemo(() => {
     const sleepH = timeToDecimalHour(sleepTime);
     const windDownTime = decimalHourToTime(sleepH - 1.0);
-    const caffeineCutoff = decimalHourToTime(Math.max(12.0, sleepH - 8.5));
+    const caffeineCutoff = computeCaffeineCutoffTime(wakeTime, sleepTime, 8.5);
 
     const previewModel: RoutineModel = {
       id: 'preview',
@@ -88,6 +103,9 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
       const activeUserId = realUser?.id || 'guest-local';
       const timeZone = getDeviceTimezone();
 
+      const targetSleepHours = computeSleepDurationHours(wakeTime, sleepTime);
+      const nowIso = new Date().toISOString();
+
       const localRoutine: RoutineModel = {
         id: `routine-${activeUserId}`,
         userId: activeUserId,
@@ -113,11 +131,13 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
         second_wind_start: `${calculatedWindows.secondWindStart}:00`,
         secondWindEnd: calculatedWindows.secondWindEnd,
         second_wind_end: `${calculatedWindows.secondWindEnd}:00`,
-        targetSleepHours: 8,
-        target_sleep_hours: 8,
+        targetSleepHours,
+        target_sleep_hours: targetSleepHours,
         chronotype: chronoCategory,
         selected_boosters: ['CAFFEINE', 'SUNLIGHT', 'POWER_NAP'],
         isDefault: false,
+        updatedAt: nowIso,
+        updated_at: nowIso,
       };
 
       // Saves locally AND persists to Supabase routines only if real authenticated user

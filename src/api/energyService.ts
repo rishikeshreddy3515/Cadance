@@ -24,6 +24,12 @@ import {
   getLocalDateString,
 } from '../utils/timezone';
 import { normalizeBiometricSource } from '../utils/taskDbMapper';
+import {
+  DEFAULT_WAKE_TIME,
+  DEFAULT_SLEEP_TIME,
+  computeSleepDurationHours,
+  normalizeRoutineHHMM,
+} from '../utils/routinePersistence';
 
 export {
   timeToDecimalHour,
@@ -253,8 +259,8 @@ export const energyService = {
           return t.length >= 5 ? t.substring(0, 5) : fallback;
         };
 
-        const wakeTime = cleanTime(data.wake_time, '06:30');
-        const sleepTime = cleanTime(data.sleep_time, '22:30');
+        const wakeTime = normalizeRoutineHHMM(data.wake_time, DEFAULT_WAKE_TIME);
+        const sleepTime = normalizeRoutineHHMM(data.sleep_time, DEFAULT_SLEEP_TIME);
         const windDownTime = cleanTime(data.wind_down_time, '21:30');
         const peakStart = cleanTime(data.peak_start, '08:30');
         const peakEnd = cleanTime(data.peak_end, '11:00');
@@ -263,6 +269,12 @@ export const energyService = {
         const caffeineCutoff = cleanTime(data.caffeine_cutoff, '14:00');
         const secondWindStart = cleanTime(data.second_wind_start, '16:30');
         const secondWindEnd = cleanTime(data.second_wind_end, '18:00');
+        const matchesSeedDefaults =
+          (wakeTime === DEFAULT_WAKE_TIME || wakeTime === '07:00') &&
+          (sleepTime === DEFAULT_SLEEP_TIME || sleepTime === '23:00') &&
+          (data.chronotype || 'MODERATE') === 'MODERATE';
+        const isRowDefault = Boolean(data.is_default) && matchesSeedDefaults;
+        const computedSleep = computeSleepDurationHours(wakeTime, sleepTime);
 
         return {
           id: data.id || 'routine-fetched',
@@ -290,12 +302,15 @@ export const energyService = {
           secondWindEnd,
           second_wind_end: data.second_wind_end,
           selected_boosters: data.selected_boosters || ['CAFFEINE', 'SUNLIGHT', 'POWER_NAP'],
-          targetSleepHours: Number(data.target_sleep_hours) || 8,
+          targetSleepHours: computedSleep,
+          target_sleep_hours: computedSleep,
           morningRoutineMinutes: Number(data.morning_routine_minutes) || 45,
           eveningWindDownMinutes: Number(data.evening_wind_down_minutes) || 60,
           chronotype: data.chronotype || 'MODERATE',
           caffeineCutoffHoursBeforeSleep: Number(data.caffeine_cutoff_hours_before_sleep) || 9,
-          isDefault: false,
+          isDefault: isRowDefault,
+          updatedAt: data.updated_at || data.created_at || undefined,
+          updated_at: data.updated_at || data.created_at || undefined,
         };
       }
     } catch (err) {
@@ -319,25 +334,32 @@ export const energyService = {
     }
 
     try {
+      const wakeTime = normalizeRoutineHHMM(routine.wakeTime || routine.wake_time, DEFAULT_WAKE_TIME);
+      const sleepTime = normalizeRoutineHHMM(routine.sleepTime || routine.sleep_time, DEFAULT_SLEEP_TIME);
+      const updatedAt = routine.updatedAt || routine.updated_at || new Date().toISOString();
+      const targetSleepHours = computeSleepDurationHours(wakeTime, sleepTime);
+
       const payload = {
         user_id: targetUserId,
         name: routine.name || 'Personalized Circadian Routine',
-        wake_time: routine.wakeTime || routine.wake_time || '06:30',
-        sleep_time: routine.sleepTime || routine.sleep_time || '22:30',
-        target_sleep_hours: routine.targetSleepHours || routine.target_sleep_hours || 8,
+        wake_time: wakeTime,
+        sleep_time: sleepTime,
+        target_sleep_hours: targetSleepHours,
         morning_routine_minutes: routine.morningRoutineMinutes || 45,
         evening_wind_down_minutes: routine.eveningWindDownMinutes || 60,
         chronotype: routine.chronotype || 'MODERATE',
         caffeine_cutoff_hours_before_sleep: routine.caffeineCutoffHoursBeforeSleep || 9,
-        caffeine_cutoff: routine.caffeineCutoff || routine.caffeine_cutoff || '14:00',
-        wind_down_time: routine.windDownTime || routine.wind_down_time || '21:30',
+        caffeine_cutoff: normalizeRoutineHHMM(routine.caffeineCutoff || routine.caffeine_cutoff, '14:00'),
+        wind_down_time: normalizeRoutineHHMM(routine.windDownTime || routine.wind_down_time, '21:30'),
         peak_start: routine.peakStart || routine.peak_start || '08:30:00',
         peak_end: routine.peakEnd || routine.peak_end || '11:00:00',
         slump_start: routine.slumpStart || routine.slump_start || '13:00:00',
         slump_end: routine.slumpEnd || routine.slump_end || '15:30:00',
-        second_wind_start: routine.secondWindStart || routine.second_wind_start || '16:30',
-        second_wind_end: routine.secondWindEnd || routine.second_wind_end || '18:00',
+        second_wind_start: normalizeRoutineHHMM(routine.secondWindStart || routine.second_wind_start, '16:30'),
+        second_wind_end: normalizeRoutineHHMM(routine.secondWindEnd || routine.second_wind_end, '18:00'),
         selected_boosters: routine.selected_boosters || ['CAFFEINE', 'SUNLIGHT', 'POWER_NAP'],
+        is_default: false,
+        updated_at: updatedAt,
       };
 
       const { data, error } = await supabase
@@ -356,7 +378,13 @@ export const energyService = {
           id: data.id,
           userId: data.user_id,
           user_id: data.user_id,
+          wakeTime,
+          sleepTime,
+          targetSleepHours,
           isDefault: false,
+          updatedAt: data.updated_at || updatedAt,
+          updated_at: data.updated_at || updatedAt,
+          pendingSync: false,
         };
       }
     } catch (err) {
@@ -374,7 +402,8 @@ export const energyService = {
     dateStr: string
   ): Promise<IdealMealsPlan> {
     const wakeH = timeToDecimalHour(routine.wakeTime || routine.wake_time || '06:30');
-    const sleepH = timeToDecimalHour(routine.sleepTime || routine.sleep_time || '22:30');
+    const rawSleepH = timeToDecimalHour(routine.sleepTime || routine.sleep_time || '22:30');
+    const sleepH = rawSleepH <= wakeH ? rawSleepH + 24 : rawSleepH;
 
     const bStart = wakeH + 1.0;
     const bEnd = wakeH + 2.0;
