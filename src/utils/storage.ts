@@ -15,6 +15,7 @@ export const STORAGE_KEYS = {
   userPreferencesAtom: 'userPreferencesAtom',
   hasCompletedOnboarding: 'hasCompletedOnboarding',
   hasConfiguredHealthConnect: 'hasConfiguredHealthConnect',
+  hasSeenFirstRunGuide: 'hasSeenFirstRunGuide',
 
   // Calendar State Atoms (ARCHITECTURE.md Section 5.1)
   visibleCalendarIdsAtom: 'visibleCalendarIdsAtom',

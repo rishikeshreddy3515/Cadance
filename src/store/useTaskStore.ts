@@ -305,7 +305,7 @@ export const useTaskStore = create<TaskState>((set, get) => ({
               ? '#EF4444'
               : optimistic.requiredEnergy === 'high'
                 ? '#8B5CF6'
-                : '#3B82F6',
+                : '#4A752E',
         };
         calendarStore.addEvent(updatedEvent);
         calPersistedOk = await calendarService.upsertEvent(updatedEvent);
@@ -376,7 +376,7 @@ export const useTaskStore = create<TaskState>((set, get) => ({
             ? '#EF4444'
             : created.requiredEnergy === 'high'
               ? '#8B5CF6'
-              : '#3B82F6',
+              : '#4A752E',
       };
       useCalendarStore.getState().addEvent(calEvent);
       await calendarService.upsertEvent(calEvent);
@@ -691,7 +691,7 @@ export const useTaskStore = create<TaskState>((set, get) => ({
           ? '#EF4444'
           : task.requiredEnergy === 'high'
             ? '#8B5CF6'
-            : '#3B82F6',
+            : '#4A752E',
     };
 
     const prevCalEvent = calendarStore.events.find((e) => e.id === newCalendarEvent.id);

@@ -404,7 +404,9 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
           >
             {formError ? (
               <View accessibilityLiveRegion="polite" style={styles.errorBanner}>
-                <Text style={[styles.errorText, { fontFamily: FONTS.urbanistMedium }]}>{formError}</Text>
+                <Text style={[styles.errorText, { color: theme.error, fontFamily: FONTS.urbanistMedium }]}>
+                  {formError}
+                </Text>
               </View>
             ) : null}
 
@@ -490,7 +492,7 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
                     style={[
                       styles.choiceBtnText,
                       {
-                        color: !isPickingTime ? '#0A0B0D' : theme.text,
+                        color: !isPickingTime ? theme.onPrimaryOlive : theme.text,
                         fontFamily: !isPickingTime ? FONTS.urbanistBold : FONTS.urbanistSemiBold,
                       },
                     ]}
@@ -522,7 +524,7 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
                     style={[
                       styles.choiceBtnText,
                       {
-                        color: isPickingTime ? '#0A0B0D' : theme.text,
+                        color: isPickingTime ? theme.onPrimaryOlive : theme.text,
                         fontFamily: isPickingTime ? FONTS.urbanistBold : FONTS.urbanistSemiBold,
                       },
                     ]}
@@ -553,7 +555,15 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
 
               {conflictResult.hasConflict && conflictResult.summary ? (
                 <View style={styles.conflictBox}>
-                  <Text style={[styles.conflictText, { fontFamily: FONTS.urbanistSemiBold }]}>
+                  <Text
+                    style={[
+                      styles.conflictText,
+                      {
+                        color: isDark ? '#FBBF24' : '#92400E',
+                        fontFamily: FONTS.urbanistSemiBold,
+                      },
+                    ]}
+                  >
                     {conflictResult.summary}
                   </Text>
                 </View>
@@ -570,9 +580,9 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
                 activeOpacity={0.85}
               >
                 {isSubmitting ? (
-                  <ActivityIndicator color="#0A0B0D" />
+                  <ActivityIndicator color={theme.onPrimaryOlive} />
                 ) : (
-                  <Text style={[styles.primaryCtaText, { fontFamily: FONTS.urbanistBold }]}>
+                  <Text style={[styles.primaryCtaText, { color: theme.onPrimaryOlive, fontFamily: FONTS.urbanistBold }]}>
                     {editingTask ? 'Save' : 'Add task'}
                   </Text>
                 )}
@@ -603,8 +613,8 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
                   disabled={isSubmitting}
                   activeOpacity={0.85}
                 >
-                  <Trash2 size={16} color="#EF4444" strokeWidth={2.2} />
-                  <Text style={[styles.deleteBtnText, { fontFamily: FONTS.urbanistSemiBold }]}>
+                  <Trash2 size={16} color={theme.error} strokeWidth={2.2} />
+                  <Text style={[styles.deleteBtnText, { color: theme.error, fontFamily: FONTS.urbanistSemiBold }]}>
                     Delete
                   </Text>
                 </TouchableOpacity>
@@ -687,12 +697,12 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
                             onPress={() => setSelectedActivity(act.key)}
                             activeOpacity={0.8}
                           >
-                            <View style={[styles.dotSmall, { backgroundColor: selected ? '#0A0B0D' : dot }]} />
+                            <View style={[styles.dotSmall, { backgroundColor: selected ? theme.onPrimaryOlive : dot }]} />
                             <Text
                               style={[
                                 styles.optionChipText,
                                 {
-                                  color: selected ? '#0A0B0D' : theme.text,
+                                  color: selected ? theme.onPrimaryOlive : theme.text,
                                   fontFamily: selected ? FONTS.urbanistBold : FONTS.urbanistMedium,
                                 },
                               ]}
@@ -731,7 +741,7 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
                               style={[
                                 styles.optionChipText,
                                 {
-                                  color: selected ? '#0A0B0D' : theme.text,
+                                  color: selected ? theme.onPrimaryOlive : theme.text,
                                   fontFamily: selected ? FONTS.urbanistBold : FONTS.urbanistMedium,
                                   textTransform: 'capitalize',
                                 },
@@ -772,7 +782,7 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
                               style={[
                                 styles.optionChipText,
                                 {
-                                  color: selected ? '#0A0B0D' : theme.text,
+                                  color: selected ? theme.onPrimaryOlive : theme.text,
                                   fontFamily: selected ? FONTS.urbanistBold : FONTS.urbanistMedium,
                                 },
                               ]}
@@ -811,7 +821,7 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
                               style={[
                                 styles.optionChipText,
                                 {
-                                  color: selected ? '#0A0B0D' : theme.text,
+                                  color: selected ? theme.onPrimaryOlive : theme.text,
                                   fontFamily: selected ? FONTS.urbanistBold : FONTS.urbanistMedium,
                                 },
                               ]}
@@ -850,7 +860,7 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
                               style={[
                                 styles.optionChipText,
                                 {
-                                  color: selected ? '#0A0B0D' : theme.text,
+                                  color: selected ? theme.onPrimaryOlive : theme.text,
                                   fontFamily: selected ? FONTS.urbanistBold : FONTS.urbanistMedium,
                                 },
                               ]}
@@ -889,7 +899,7 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
                               style={[
                                 styles.optionChipText,
                                 {
-                                  color: selected ? '#0A0B0D' : theme.text,
+                                  color: selected ? theme.onPrimaryOlive : theme.text,
                                   fontFamily: selected ? FONTS.urbanistBold : FONTS.urbanistMedium,
                                 },
                               ]}

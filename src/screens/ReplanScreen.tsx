@@ -399,9 +399,9 @@ export const ReplanScreen: React.FC<ReplanScreenProps> = ({
               activeOpacity={0.88}
             >
               {isApplying ? (
-                <ActivityIndicator size="small" color="#0A0B0D" />
+                <ActivityIndicator size="small" color={theme.onPrimaryOlive} />
               ) : (
-                <Text style={[styles.applyBtnText, { fontFamily: FONTS.urbanistBold }]}>
+                <Text style={[styles.applyBtnText, { color: theme.onPrimaryOlive, fontFamily: FONTS.urbanistBold }]}>
                   Apply
                 </Text>
               )}

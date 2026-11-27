@@ -290,9 +290,9 @@ export const CadenceAISheet: React.FC<CadenceAISheetProps> = ({
                           activeOpacity={0.85}
                         >
                           {isApplyingAction ? (
-                            <ActivityIndicator size="small" color="#0A0B0D" />
+                            <ActivityIndicator size="small" color={theme.onPrimaryOlive} />
                           ) : (
-                            <Text style={[styles.confirmBtnText, { fontFamily: FONTS.urbanistBold }]}>
+                            <Text style={[styles.confirmBtnText, { color: theme.onPrimaryOlive, fontFamily: FONTS.urbanistBold }]}>
                               {aiResult.actionType === 'CREATE_TASK' ? 'Confirm and schedule' : 'Move task'}
                             </Text>
                           )}
@@ -346,12 +346,14 @@ export const CadenceAISheet: React.FC<CadenceAISheetProps> = ({
                   />
 
                   <TouchableOpacity
+                    accessibilityRole="button"
+                    accessibilityLabel="Send question"
                     style={[styles.sendBtn, { backgroundColor: theme.primaryOlive }]}
                     onPress={() => handleSend()}
                     disabled={isLoading || !query.trim()}
                     activeOpacity={0.8}
                   >
-                    <Text style={styles.sendIcon}>↑</Text>
+                    <Text style={[styles.sendIcon, { color: theme.onPrimaryOlive }]}>↑</Text>
                   </TouchableOpacity>
                 </View>
               </View>

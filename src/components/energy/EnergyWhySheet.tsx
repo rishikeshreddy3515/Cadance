@@ -122,7 +122,7 @@ const EnergyWhySheetBody: React.FC<Omit<EnergyWhySheetProps, 'visible'>> = ({
           onPress={onClose}
           activeOpacity={0.85}
         >
-          <Text style={[styles.gotItText, { fontFamily: FONTS.urbanistBold }]}>
+          <Text style={[styles.gotItText, { color: theme.onPrimaryOlive, fontFamily: FONTS.urbanistBold }]}>
             Got it
           </Text>
         </TouchableOpacity>
@@ -152,9 +152,9 @@ const styles = StyleSheet.create({
   },
   title: { fontSize: 19 },
   closeBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
@@ -173,13 +173,12 @@ const styles = StyleSheet.create({
     marginBottom: 18,
   },
   gotItBtn: {
-    height: 50,
+    minHeight: 50,
     borderRadius: 25,
     alignItems: 'center',
     justifyContent: 'center',
   },
   gotItText: {
     fontSize: 16,
-    color: '#0A0B0D',
   },
 });

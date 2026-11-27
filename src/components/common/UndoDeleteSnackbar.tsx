@@ -46,7 +46,7 @@ export const UndoDeleteSnackbar: React.FC = () => {
             style={[styles.undoBtn, { backgroundColor: theme.primaryOlive }]}
             activeOpacity={0.85}
           >
-            <Text style={[styles.undoText, { fontFamily: FONTS.urbanistBold }]}>
+            <Text style={[styles.undoText, { color: theme.onPrimaryOlive, fontFamily: FONTS.urbanistBold }]}>
               Undo
             </Text>
           </TouchableOpacity>
@@ -77,7 +77,7 @@ const styles = StyleSheet.create({
   snackbar: {
     width: '100%',
     maxWidth: 440,
-    minHeight: 54,
+    minHeight: 56,
     borderRadius: 16,
     borderWidth: 1,
     paddingVertical: 8,
@@ -103,20 +103,19 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   undoBtn: {
-    minHeight: 38,
-    minWidth: 64,
-    paddingHorizontal: 14,
+    minHeight: 48,
+    minWidth: 68,
+    paddingHorizontal: 16,
     borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
   undoText: {
     fontSize: 13.5,
-    color: '#0A0B0D',
   },
   dismissBtn: {
-    minWidth: 44,
-    minHeight: 44,
+    minWidth: 48,
+    minHeight: 48,
     alignItems: 'center',
     justifyContent: 'center',
   },

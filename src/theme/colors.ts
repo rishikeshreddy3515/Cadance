@@ -16,9 +16,11 @@ export interface CadenceTheme {
   primarySurface: string;
   secondarySurface: string;
   primaryOlive: string;
+  onPrimaryOlive: string;
   butterAccent: string;
   text: string;
   secondaryText: string;
+  error: string;
   border: string;
   cardGlassBg: string;
   cardGlassBorder: string;
@@ -44,9 +46,11 @@ export const MoonlightTheme: CadenceTheme = {
   primarySurface: '#1D241A', // Deep botanical charcoal
   secondarySurface: '#262E21',
   primaryOlive: '#B7D36A',
+  onPrimaryOlive: '#111214',
   butterAccent: '#F2CC68',
   text: '#F5F5F5',
-  secondaryText: '#A0A0A8',
+  secondaryText: '#A5ABA2',
+  error: '#FCA5A5',
   border: '#2E3829',
   cardGlassBg: 'rgba(255, 255, 255, 0.07)',
   cardGlassBorder: 'rgba(255, 255, 255, 0.14)',
@@ -58,7 +62,7 @@ export const MoonlightTheme: CadenceTheme = {
     tealTint: { bg: '#203235', text: '#95C9D1' },
   },
   indicators: {
-    peak: '#2AD4F0',
+    peak: '#B7D36A',
     meal: '#68E78E',
     slump: '#FFC531',
     caffeineCutoff: '#FF3B30',
@@ -71,11 +75,13 @@ export const DaylightTheme: CadenceTheme = {
   background: '#F4F1EA',
   primarySurface: '#FCFBF7', // Clean, warm white
   secondarySurface: '#EDE9DF',
-  primaryOlive: '#5B8A3C',
+  primaryOlive: '#4A752E',
+  onPrimaryOlive: '#FFFFFF',
   butterAccent: '#C88A2B',
   text: '#161C14',
-  secondaryText: '#7A8475',
-  border: '#E4E0D5',
+  secondaryText: '#525C4D',
+  error: '#B91C1C',
+  border: '#D9D4C7',
   cardGlassBg: 'rgba(255, 255, 255, 0.85)',
   cardGlassBorder: 'rgba(0, 0, 0, 0.08)',
   dotColor: 'rgba(0, 0, 0, 0.05)',
@@ -86,7 +92,7 @@ export const DaylightTheme: CadenceTheme = {
     tealTint: { bg: '#DDEAE9', text: '#215359' },
   },
   indicators: {
-    peak: '#1E9BB0',
+    peak: '#4A752E',
     meal: '#3E9F5E',
     slump: '#D49B1E',
     caffeineCutoff: '#E03126',

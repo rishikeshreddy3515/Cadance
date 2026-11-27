@@ -447,8 +447,8 @@ const RhythmSetupModalContent: React.FC<{
               >
                 <Text
                   style={{
-                    color: '#F87171',
-                    fontSize: 12,
+                    color: theme.error,
+                    fontSize: 12.5,
                     fontFamily: FONTS.urbanistMedium,
                   }}
                 >
@@ -465,9 +465,9 @@ const RhythmSetupModalContent: React.FC<{
               activeOpacity={0.85}
             >
               {isSaving ? (
-                <ActivityIndicator color="#0D130C" />
+                <ActivityIndicator color={theme.onPrimaryOlive} />
               ) : (
-                <Text style={[styles.saveBtnText, { fontFamily: FONTS.urbanistBold }]}>
+                <Text style={[styles.saveBtnText, { color: theme.onPrimaryOlive, fontFamily: FONTS.urbanistBold }]}>
                   Save schedule
                 </Text>
               )}
@@ -500,9 +500,9 @@ const styles = StyleSheet.create({
   badgeText: { fontSize: 11, letterSpacing: 1.2, marginBottom: 4 },
   modalTitle: { fontSize: 20 },
   closeBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
@@ -513,7 +513,7 @@ const styles = StyleSheet.create({
   questionSection: { marginBottom: 20 },
   questionLabel: { fontSize: 14, marginBottom: 10 },
   chipsRow: { gap: 8, paddingVertical: 2 },
-  timeChip: { paddingHorizontal: 16, paddingVertical: 8, borderRadius: 18, borderWidth: 1 },
+  timeChip: { paddingHorizontal: 16, paddingVertical: 8, borderRadius: 18, borderWidth: 1, minHeight: 48, justifyContent: 'center' },
   timeChipText: { fontSize: 13 },
   chronotypeCard: { borderRadius: 16, padding: 14, marginBottom: 10 },
   chronotypeHeader: { flexDirection: 'row', alignItems: 'center', marginBottom: 6 },
@@ -522,11 +522,11 @@ const styles = StyleSheet.create({
   peakBadgeText: { fontSize: 11 },
   chronoDesc: { fontSize: 12, lineHeight: 16 },
   optionsWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  optionPill: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 16, borderWidth: 1 },
+  optionPill: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 16, borderWidth: 1, minHeight: 48, justifyContent: 'center' },
   optionPillText: { fontSize: 12.5 },
   footerRow: { paddingTop: 12, borderTopWidth: 1, borderTopColor: 'rgba(255, 255, 255, 0.08)' },
   saveBtn: {
-    height: 52,
+    minHeight: 52,
     borderRadius: 26,
     alignItems: 'center',
     justifyContent: 'center',
@@ -536,5 +536,5 @@ const styles = StyleSheet.create({
     shadowRadius: 6,
     elevation: 4,
   },
-  saveBtnText: { fontSize: 16, color: '#0D130C' },
+  saveBtnText: { fontSize: 16 },
 });

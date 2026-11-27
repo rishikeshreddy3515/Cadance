@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   AppState,
   Platform,
+  RefreshControl,
   ScrollView,
   StatusBar,
   StyleSheet,
@@ -10,7 +12,17 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { ArrowRightLeft, Bell, Check, HelpCircle, Moon, Pause, Play, Sun } from 'lucide-react-native';
+import {
+  ArrowRightLeft,
+  Bell,
+  Check,
+  HelpCircle,
+  Moon,
+  Pause,
+  Play,
+  RefreshCw,
+  Sun,
+} from 'lucide-react-native';
 import { SafeAreaView, useTabBarBottomPadding } from '../components/common/SafeArea';
 import { DotMatrixBackground } from '../components/common/DotMatrixBackground';
 import { EnergyWhySheet } from '../components/energy/EnergyWhySheet';
@@ -28,6 +40,7 @@ import { getDeviceTimezone, getLocalTimeParts } from '../utils/timezone';
 import { expandTimetableClassesForWindow } from '../utils/timetableParser';
 import { computeFocusRemainingMs, formatDurationMMSS } from '../utils/focusSessionMath';
 import { formatTimeForDisplay } from '../utils/timePickerUtils';
+import { storage, STORAGE_KEYS } from '../utils/storage';
 import {
   buildTodayAgenda,
   formatTimeUntilStart,
@@ -36,6 +49,12 @@ import {
   getTimeGreeting,
 } from '../utils/todaySummary';
 import type { Task } from '../types/task';
+
+const FIRST_RUN_TIPS = [
+  '1. Add tasks with the + button',
+  '2. Cadence suggests the best time for each task',
+  '3. Tap Start when it is time to begin',
+];
 
 interface TodayScreenProps {
   onNavigateTab?: (tab: NavTab) => void;
@@ -57,7 +76,13 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({
   const { theme, isDark, toggleTheme } = useTheme();
   const tabBarBottomPadding = useTabBarBottomPadding();
   const { dailyBiometrics, activeRoutineAtom, selectedEnergyBoostOptionsAtom } = useEnergyStore();
-  const { tasks, fetchTasks, overdueTasksCountSelector } = useTaskStore();
+  const {
+    tasks,
+    fetchTasks,
+    overdueTasksCountSelector,
+    isLoading: tasksLoading,
+    lastError: tasksError,
+  } = useTaskStore();
   const { events } = useCalendarStore();
   const timetableClasses = useTimetableStore((s) => s.classes);
   const activeFocusSession = useFocusStore((s) => s.activeSession);
@@ -69,12 +94,51 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({
 
   const [nowTick, setNowTick] = useState(() => Date.now());
   const [whySheetVisible, setWhySheetVisible] = useState(false);
+  const [firstRunTipIndex, setFirstRunTipIndex] = useState<number | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
   const timeZone = getDeviceTimezone();
   const isTimerRunning = activeFocusSession?.status === 'running';
 
   useEffect(() => {
     fetchTasks().catch(() => {});
   }, [fetchTasks]);
+
+  useEffect(() => {
+    let active = true;
+    storage
+      .get<boolean>(STORAGE_KEYS.hasSeenFirstRunGuide)
+      .then((seen) => {
+        if (active && seen !== true) {
+          setFirstRunTipIndex(0);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const dismissFirstRunGuide = () => {
+    setFirstRunTipIndex(null);
+    void storage.set(STORAGE_KEYS.hasSeenFirstRunGuide, true);
+  };
+
+  const advanceFirstRunGuide = () => {
+    if (firstRunTipIndex !== null && firstRunTipIndex < FIRST_RUN_TIPS.length - 1) {
+      setFirstRunTipIndex(firstRunTipIndex + 1);
+    } else {
+      dismissFirstRunGuide();
+    }
+  };
+
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    try {
+      await fetchTasks();
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   useEffect(() => {
     const tickIntervalMs = isTimerRunning ? 1000 : 30_000;
@@ -225,8 +289,89 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({
           style={styles.scrollView}
           contentContainerStyle={[styles.scrollContent, { paddingBottom: tabBarBottomPadding }]}
           showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => void handleRefresh()}
+              tintColor={theme.primaryOlive}
+            />
+          }
         >
-          {activeFocusSession ? (
+          {firstRunTipIndex !== null ? (
+            <View
+              style={[
+                styles.guideCard,
+                { backgroundColor: theme.tints.oliveTint.bg, borderColor: theme.primaryOlive },
+              ]}
+            >
+              <View style={styles.guideHeaderRow}>
+                <Text style={[styles.guideTitle, { color: theme.tints.oliveTint.text, fontFamily: FONTS.urbanistBold }]}>
+                  Getting started
+                </Text>
+                <Text style={[styles.guideStepText, TABULAR_NUMS_STYLE, { color: theme.tints.oliveTint.text, fontFamily: FONTS.urbanistSemiBold }]}>
+                  Tip {firstRunTipIndex + 1} of {FIRST_RUN_TIPS.length}
+                </Text>
+              </View>
+              <Text style={[styles.guideBody, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
+                {FIRST_RUN_TIPS[firstRunTipIndex]}
+              </Text>
+              <View style={styles.guideActionsRow}>
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  accessibilityLabel="Skip guide"
+                  onPress={dismissFirstRunGuide}
+                  style={[styles.guideSkipBtn, { borderColor: theme.border, backgroundColor: theme.primarySurface }]}
+                >
+                  <Text style={[styles.guideSkipText, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
+                    Skip
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  accessibilityLabel={firstRunTipIndex === FIRST_RUN_TIPS.length - 1 ? 'Got it' : 'Next tip'}
+                  onPress={advanceFirstRunGuide}
+                  style={[styles.guideNextBtn, { backgroundColor: theme.primaryOlive }]}
+                >
+                  <Text style={[styles.guideNextText, { color: theme.onPrimaryOlive, fontFamily: FONTS.urbanistBold }]}>
+                    {firstRunTipIndex === FIRST_RUN_TIPS.length - 1 ? 'Got it' : 'Next'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          ) : null}
+
+          {tasksError ? (
+            <View
+              style={[
+                styles.errorBanner,
+                { backgroundColor: theme.primarySurface, borderColor: theme.error },
+              ]}
+            >
+              <Text style={[styles.errorBannerText, { color: theme.error, fontFamily: FONTS.urbanistMedium }]}>
+                {tasksError}
+              </Text>
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel="Retry loading tasks"
+                onPress={() => void handleRefresh()}
+                style={[styles.errorRetryBtn, { borderColor: theme.error }]}
+              >
+                <RefreshCw size={14} color={theme.error} />
+                <Text style={[styles.errorRetryText, { color: theme.error, fontFamily: FONTS.urbanistSemiBold }]}>
+                  Retry
+                </Text>
+              </TouchableOpacity>
+            </View>
+          ) : null}
+
+          {tasksLoading && tasks.length === 0 ? (
+            <View style={[styles.heroCard, { backgroundColor: theme.primarySurface, borderColor: theme.border, alignItems: 'center', gap: 10 }]}>
+              <ActivityIndicator color={theme.primaryOlive} />
+              <Text style={[styles.laterEmptyText, { color: theme.secondaryText, fontFamily: FONTS.urbanistMedium }]}>
+                Loading today&apos;s plan...
+              </Text>
+            </View>
+          ) : activeFocusSession ? (
             <View
               style={[
                 styles.heroCard,
@@ -235,7 +380,7 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({
             >
               <View style={styles.heroTopRow}>
                 <View style={[styles.statusBadge, { backgroundColor: theme.primaryOlive }]}>
-                  <Text style={[styles.statusBadgeText, { fontFamily: FONTS.urbanistBold }]}>
+                  <Text style={[styles.statusBadgeText, { color: theme.onPrimaryOlive, fontFamily: FONTS.urbanistBold }]}>
                     In progress
                   </Text>
                 </View>
@@ -298,8 +443,8 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({
                   }}
                   activeOpacity={0.85}
                 >
-                  <Check size={17} color="#0A0B0D" strokeWidth={2.5} />
-                  <Text style={[styles.primaryHeroBtnText, { fontFamily: FONTS.urbanistBold }]}>
+                  <Check size={17} color={theme.onPrimaryOlive} strokeWidth={2.5} />
+                  <Text style={[styles.primaryHeroBtnText, { color: theme.onPrimaryOlive, fontFamily: FONTS.urbanistBold }]}>
                     Done
                   </Text>
                 </TouchableOpacity>
@@ -377,8 +522,8 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({
                   }}
                   activeOpacity={0.85}
                 >
-                  <Play size={16} color="#0A0B0D" strokeWidth={2.4} />
-                  <Text style={[styles.primaryHeroBtnText, { fontFamily: FONTS.urbanistBold }]}>
+                  <Play size={16} color={theme.onPrimaryOlive} strokeWidth={2.4} />
+                  <Text style={[styles.primaryHeroBtnText, { color: theme.onPrimaryOlive, fontFamily: FONTS.urbanistBold }]}>
                     Start
                   </Text>
                 </TouchableOpacity>
@@ -470,8 +615,8 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({
                   }}
                   activeOpacity={0.85}
                 >
-                  <Play size={16} color="#0A0B0D" strokeWidth={2.4} />
-                  <Text style={[styles.primaryHeroBtnText, { fontFamily: FONTS.urbanistBold }]}>
+                  <Play size={16} color={theme.onPrimaryOlive} strokeWidth={2.4} />
+                  <Text style={[styles.primaryHeroBtnText, { color: theme.onPrimaryOlive, fontFamily: FONTS.urbanistBold }]}>
                     Start
                   </Text>
                 </TouchableOpacity>
@@ -510,7 +655,7 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({
                 onPress={onAddTask}
                 activeOpacity={0.85}
               >
-                <Text style={[styles.primaryHeroBtnText, { fontFamily: FONTS.urbanistBold }]}>
+                <Text style={[styles.primaryHeroBtnText, { color: theme.onPrimaryOlive, fontFamily: FONTS.urbanistBold }]}>
                   Add task
                 </Text>
               </TouchableOpacity>
@@ -611,7 +756,7 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({
 
                       <Text
                         style={[styles.laterTitle, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}
-                        numberOfLines={1}
+                        numberOfLines={2}
                       >
                         {item.title}
                       </Text>
@@ -797,14 +942,71 @@ const styles = StyleSheet.create({
   energyDot: { width: 8, height: 8, borderRadius: 4 },
   energyHintText: { flex: 1, fontSize: 14 },
   whyLinkBtn: {
-    minHeight: 44,
-    minWidth: 56,
+    minHeight: 48,
+    minWidth: 60,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'flex-end',
     gap: 4,
   },
   whyLinkText: { fontSize: 14 },
+  guideCard: {
+    borderRadius: 18,
+    borderWidth: 1,
+    padding: 16,
+    gap: 10,
+  },
+  guideHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  guideTitle: { fontSize: 13 },
+  guideStepText: { fontSize: 12 },
+  guideBody: { fontSize: 16, lineHeight: 22 },
+  guideActionsRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 2,
+  },
+  guideSkipBtn: {
+    flex: 1,
+    minHeight: 48,
+    borderRadius: 14,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  guideSkipText: { fontSize: 14 },
+  guideNextBtn: {
+    flex: 1,
+    minHeight: 48,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  guideNextText: { fontSize: 14 },
+  errorBanner: {
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  errorBannerText: { flex: 1, fontSize: 13 },
+  errorRetryBtn: {
+    minHeight: 48,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  errorRetryText: { fontSize: 13 },
   laterSection: { marginTop: 4, gap: 10 },
   sectionHeading: { fontSize: 14 },
   laterEmptyText: { fontSize: 14, paddingVertical: 6 },

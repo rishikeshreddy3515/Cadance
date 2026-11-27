@@ -94,7 +94,7 @@ export const CadenceTabBar: React.FC<CadenceTabBarProps> = ({
           onPress={onPressAdd}
           activeOpacity={0.85}
         >
-          <Plus size={24} color="#0A0B0D" strokeWidth={2.5} />
+          <Plus size={24} color={theme.onPrimaryOlive} strokeWidth={2.5} />
         </TouchableOpacity>
 
         {renderNavItem('Week', 'Week', CalendarDays)}

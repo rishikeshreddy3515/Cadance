@@ -373,14 +373,14 @@ export const ConnectScreen: React.FC<ConnectScreenProps> = ({ onComplete }) => {
               style={[
                 styles.card,
                 styles.cardPadded,
-                { backgroundColor: 'rgba(56, 189, 248, 0.12)', borderColor: 'rgba(56, 189, 248, 0.45)', marginTop: 12 },
+                { backgroundColor: theme.tints.oliveTint.bg, borderColor: theme.primaryOlive, marginTop: 12 },
               ]}
               onPress={() => {
                 void healthConnectService.openInstallOrUpdatePlayStore();
               }}
               activeOpacity={0.85}
             >
-              <Text style={[styles.cardTitle, { color: '#38BDF8', fontFamily: FONTS.urbanistSemiBold }]}>
+              <Text style={[styles.cardTitle, { color: theme.tints.oliveTint.text, fontFamily: FONTS.urbanistSemiBold }]}>
                 {hcStatus.state === 'missing_app' ? 'Install Health Connect' : 'Update Health Connect'}
               </Text>
               <Text style={[styles.cardDescription, { color: theme.text, marginTop: 4 }]}>
@@ -535,9 +535,9 @@ export const ConnectScreen: React.FC<ConnectScreenProps> = ({ onComplete }) => {
             activeOpacity={0.88}
           >
             {isSyncing ? (
-              <ActivityIndicator size="small" color="#0A0B0D" />
+              <ActivityIndicator size="small" color={theme.onPrimaryOlive} />
             ) : (
-              <Text style={[styles.primaryButtonText, { fontFamily: FONTS.urbanistBold }]}>
+              <Text style={[styles.primaryButtonText, { color: theme.onPrimaryOlive, fontFamily: FONTS.urbanistBold }]}>
                 Save & Sync Sources
               </Text>
             )}

@@ -78,7 +78,7 @@ export const DurationPicker: React.FC<DurationPickerProps> = ({
                   styles.chipText,
                   TABULAR_NUMS_STYLE,
                   {
-                    color: selected ? '#0A0B0D' : theme.text,
+                    color: selected ? theme.onPrimaryOlive : theme.text,
                     fontFamily: selected ? FONTS.urbanistBold : FONTS.urbanistMedium,
                   },
                 ]}
@@ -112,7 +112,7 @@ export const DurationPicker: React.FC<DurationPickerProps> = ({
               styles.chipText,
               TABULAR_NUMS_STYLE,
               {
-                color: !isPresetMatch ? '#0A0B0D' : theme.text,
+                color: !isPresetMatch ? theme.onPrimaryOlive : theme.text,
                 fontFamily: !isPresetMatch ? FONTS.urbanistBold : FONTS.urbanistMedium,
               },
             ]}
@@ -212,7 +212,7 @@ const CustomDurationSheet: React.FC<{
                         styles.pickerOptionText,
                         TABULAR_NUMS_STYLE,
                         {
-                          color: selected ? '#0A0B0D' : theme.text,
+                          color: selected ? theme.onPrimaryOlive : theme.text,
                           fontFamily: selected ? FONTS.urbanistBold : FONTS.urbanistMedium,
                         },
                       ]}
@@ -251,7 +251,7 @@ const CustomDurationSheet: React.FC<{
                         styles.pickerOptionText,
                         TABULAR_NUMS_STYLE,
                         {
-                          color: selected ? '#0A0B0D' : theme.text,
+                          color: selected ? theme.onPrimaryOlive : theme.text,
                           fontFamily: selected ? FONTS.urbanistBold : FONTS.urbanistMedium,
                         },
                       ]}
@@ -282,7 +282,7 @@ const CustomDurationSheet: React.FC<{
             style={[styles.confirmBtn, { backgroundColor: theme.primaryOlive }]}
             onPress={onConfirm}
           >
-            <Text style={[styles.confirmBtnText, { fontFamily: FONTS.urbanistBold }]}>
+            <Text style={[styles.confirmBtnText, { color: theme.onPrimaryOlive, fontFamily: FONTS.urbanistBold }]}>
               Done
             </Text>
           </TouchableOpacity>

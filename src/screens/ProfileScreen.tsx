@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
+  Linking,
   Platform,
   ScrollView,
   StatusBar,
@@ -9,10 +11,12 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import Constants from 'expo-constants';
 import {
   Bell,
   CalendarDays,
   Link2,
+  Mail,
   Moon,
   RefreshCw,
   SlidersHorizontal,
@@ -38,6 +42,11 @@ import {
   validateOvernightWindow,
   validateWakeAndBedtime,
 } from '../utils/timePickerUtils';
+import {
+  buildFeedbackMailtoUrl,
+  FALLBACK_APP_VERSION,
+  FEEDBACK_EMAIL,
+} from '../config/appInfo';
 import type { RoutineModel } from '../types/energy';
 
 interface ProfileScreenProps {
@@ -238,7 +247,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
           <View style={[styles.card, { backgroundColor: theme.primarySurface, borderColor: theme.border }]}>
             <View style={styles.userHeaderRow}>
               <View style={[styles.accountIconBox, { backgroundColor: theme.primaryOlive }]}>
-                <User size={22} color="#0A0B0D" strokeWidth={2.2} />
+                <User size={22} color={theme.onPrimaryOlive} strokeWidth={2.2} />
               </View>
 
               <View style={styles.userInfoCol}>
@@ -263,7 +272,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                 onPress={onOpenAuth}
                 activeOpacity={0.85}
               >
-                <Text style={[styles.primaryActionBtnText, { fontFamily: FONTS.urbanistBold }]}>
+                <Text style={[styles.primaryActionBtnText, { color: theme.onPrimaryOlive, fontFamily: FONTS.urbanistBold }]}>
                   Sign in or create account
                 </Text>
               </TouchableOpacity>
@@ -275,7 +284,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                 onPress={signOut}
                 activeOpacity={0.8}
               >
-                <Text style={[styles.signOutBtnText, { color: '#F87171', fontFamily: FONTS.urbanistSemiBold }]}>
+                <Text style={[styles.signOutBtnText, { color: theme.error, fontFamily: FONTS.urbanistSemiBold }]}>
                   Sign out
                 </Text>
               </TouchableOpacity>
@@ -284,7 +293,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
 
           <View style={[styles.card, { backgroundColor: theme.primarySurface, borderColor: theme.border }]}>
             <View style={styles.cardTitleRow}>
-              <View>
+              <View style={{ flex: 1 }}>
                 <Text style={[styles.cardTitle, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
                   My rhythm
                 </Text>
@@ -308,7 +317,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
             </View>
 
             {rhythmError ? (
-              <Text style={[styles.rhythmErrorText, { fontFamily: FONTS.urbanistMedium }]}>
+              <Text style={[styles.rhythmErrorText, { color: theme.error, fontFamily: FONTS.urbanistMedium }]}>
                 {rhythmError}
               </Text>
             ) : null}
@@ -515,6 +524,43 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
             </TouchableOpacity>
           </View>
 
+          <View style={[styles.card, { backgroundColor: theme.primarySurface, borderColor: theme.border }]}>
+            <Text style={[styles.cardTitle, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
+              About and feedback
+            </Text>
+            <Text style={[styles.cardSubtitle, { color: theme.secondaryText, fontFamily: FONTS.urbanistRegular }]}>
+              Send notes on what felt easy, confusing, or broken.
+            </Text>
+
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel="Send feedback by email"
+              style={[styles.syncBtn, { backgroundColor: theme.secondarySurface, borderColor: theme.border }]}
+              onPress={() => {
+                const version = Constants.expoConfig?.version || FALLBACK_APP_VERSION;
+                const url = buildFeedbackMailtoUrl(version, Platform.OS);
+                Linking.openURL(url).catch(() => {
+                  Alert.alert('Send feedback', `Email feedback anytime to ${FEEDBACK_EMAIL}`);
+                });
+              }}
+              activeOpacity={0.8}
+            >
+              <Mail size={16} color={theme.text} strokeWidth={2} />
+              <Text style={[styles.syncBtnText, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
+                Send feedback
+              </Text>
+            </TouchableOpacity>
+
+            <View style={styles.versionRow}>
+              <Text style={[styles.versionLabel, { color: theme.secondaryText, fontFamily: FONTS.urbanistMedium }]}>
+                App version
+              </Text>
+              <Text style={[styles.versionValue, TABULAR_NUMS_STYLE, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
+                {Constants.expoConfig?.version || FALLBACK_APP_VERSION}
+              </Text>
+            </View>
+          </View>
+
           {onResetOnboarding ? (
             <TouchableOpacity
               accessibilityRole="button"
@@ -608,7 +654,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  primaryActionBtnText: { color: '#0A0B0D', fontSize: 15 },
+  primaryActionBtnText: { fontSize: 15 },
   signOutBtn: {
     minHeight: 48,
     borderRadius: 14,
@@ -621,13 +667,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 10,
     marginBottom: 14,
   },
   cardTitle: { fontSize: 18 },
   rhythmMeta: { fontSize: 13, marginTop: 2 },
   editPill: {
-    minHeight: 40,
-    paddingHorizontal: 12,
+    minHeight: 48,
+    paddingHorizontal: 14,
     borderRadius: 14,
     borderWidth: 1,
     flexDirection: 'row',
@@ -636,7 +684,6 @@ const styles = StyleSheet.create({
   },
   editPillText: { fontSize: 13 },
   rhythmErrorText: {
-    color: '#F87171',
     fontSize: 13,
     marginBottom: 10,
   },
@@ -686,4 +733,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   resetText: { fontSize: 13.5 },
+  versionRow: {
+    marginTop: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  versionLabel: { fontSize: 13 },
+  versionValue: { fontSize: 13.5 },
 });

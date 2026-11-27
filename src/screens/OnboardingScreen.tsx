@@ -360,7 +360,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
             <View style={styles.intervalsGrid}>
               <View style={[styles.intervalRow, { borderBottomColor: theme.border }]}>
                 <View style={styles.intervalLeft}>
-                  <View style={[styles.indicatorDot, { backgroundColor: '#38BDF8' }]} />
+                  <View style={[styles.indicatorDot, { backgroundColor: theme.primaryOlive }]} />
                   <Text style={[styles.intervalLabel, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
                     Best focus time
                   </Text>
@@ -434,8 +434,8 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
             >
               <Text
                 style={{
-                  color: '#F87171',
-                  fontSize: 12,
+                  color: theme.error,
+                  fontSize: 12.5,
                   fontFamily: FONTS.urbanistMedium,
                 }}
               >
@@ -452,9 +452,9 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
             activeOpacity={0.88}
           >
             {isSubmitting ? (
-              <ActivityIndicator color="#0A0B0D" />
+              <ActivityIndicator color={theme.onPrimaryOlive} />
             ) : (
-              <Text style={[styles.primaryButtonText, { fontFamily: FONTS.urbanistBold }]}>
+              <Text style={[styles.primaryButtonText, { color: theme.onPrimaryOlive, fontFamily: FONTS.urbanistBold }]}>
                 Build my schedule
               </Text>
             )}

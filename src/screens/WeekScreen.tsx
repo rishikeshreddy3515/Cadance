@@ -129,7 +129,7 @@ export const WeekScreen: React.FC<WeekScreenProps> = ({ onEditTask, onAddTask })
   const isLoadingInitial =
     (tasksLoading || timetableLoading) && tasks.length === 0 && timetableClasses.length === 0;
   const combinedError = tasksError || timetableError;
-  const errorColor = isDark ? '#FCA5A5' : '#B91C1C';
+  const errorColor = theme.error;
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
@@ -222,7 +222,7 @@ export const WeekScreen: React.FC<WeekScreenProps> = ({ onEditTask, onAddTask })
                 <Text
                   style={[
                     styles.dayShort,
-                    { color: isSelected ? '#111214' : theme.secondaryText },
+                    { color: isSelected ? theme.onPrimaryOlive : theme.secondaryText },
                   ]}
                   numberOfLines={1}
                 >
@@ -232,7 +232,7 @@ export const WeekScreen: React.FC<WeekScreenProps> = ({ onEditTask, onAddTask })
                   style={[
                     styles.dayNumber,
                     TABULAR_NUMS_STYLE,
-                    { color: isSelected ? '#111214' : theme.text },
+                    { color: isSelected ? theme.onPrimaryOlive : theme.text },
                   ]}
                 >
                   {day.dayNumberLabel}
@@ -242,7 +242,7 @@ export const WeekScreen: React.FC<WeekScreenProps> = ({ onEditTask, onAddTask })
                     <View
                       style={[
                         styles.dayDot,
-                        { backgroundColor: isSelected ? '#111214' : theme.primaryOlive },
+                        { backgroundColor: isSelected ? theme.onPrimaryOlive : theme.primaryOlive },
                       ]}
                     />
                   ) : null}
@@ -294,8 +294,8 @@ export const WeekScreen: React.FC<WeekScreenProps> = ({ onEditTask, onAddTask })
                 accessibilityLabel="Add task"
                 style={[styles.emptyBtn, { backgroundColor: theme.primaryOlive }]}
               >
-                <Plus size={16} color="#111214" strokeWidth={2.4} />
-                <Text style={styles.emptyBtnText}>Add task</Text>
+                <Plus size={16} color={theme.onPrimaryOlive} strokeWidth={2.4} />
+                <Text style={[styles.emptyBtnText, { color: theme.onPrimaryOlive }]}>Add task</Text>
               </TouchableOpacity>
             ) : null}
           </View>
@@ -409,7 +409,7 @@ export const WeekScreen: React.FC<WeekScreenProps> = ({ onEditTask, onAddTask })
                         ]}
                       >
                         {taskObj.isCompleted ? (
-                          <Check size={13} color="#111214" strokeWidth={3} />
+                          <Check size={13} color={theme.onPrimaryOlive} strokeWidth={3} />
                         ) : null}
                       </View>
                     </TouchableOpacity>

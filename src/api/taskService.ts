@@ -27,7 +27,7 @@ export const DEFAULT_PROJECTS: TaskProject[] = [
   {
     id: 'proj-work',
     name: 'Work',
-    color: '#3B82F6',
+    color: '#4A752E',
     icon: 'briefcase',
     isDefault: true,
   },

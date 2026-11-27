@@ -241,7 +241,7 @@ export function calculateCircadianPhases(routine: RoutineModel): CircadianPhases
       end: decimalHourToTime(w.peakEnd),
       description: 'Maximum prefrontal cortex alertness; ideal for complex problem solving.',
       category: 'PEAK',
-      color: '#38BDF8',
+      color: '#5B8A3C',
     },
     postprandialDip: {
       name: 'Circadian Postprandial Trough',
@@ -366,7 +366,7 @@ export function energy(
     if (isHourInWindow(h, w.peakStart, w.peakEnd)) {
       phase = 'Peak Focus';
       phaseKey = 'peak';
-      color = '#38BDF8';
+      color = '#5B8A3C';
     } else if (isHourInWindow(h, w.slumpStart, w.slumpEnd)) {
       phase = 'Energy Slump';
       phaseKey = 'slump';
@@ -374,7 +374,7 @@ export function energy(
     } else if (isHourInWindow(h, w.secondWindStart, w.secondWindEnd)) {
       phase = 'Second Wind';
       phaseKey = 'second_wind';
-      color = '#06B6D4';
+      color = '#10B981';
     } else if (isHourInWindow(h, w.cortisolStart, w.cortisolEnd)) {
       phase = 'Cortisol Rise';
       phaseKey = 'cortisol';
@@ -386,7 +386,7 @@ export function energy(
     } else {
       phase = 'Steady Flow';
       phaseKey = 'steady';
-      color = '#2AD4F0';
+      color = '#689F38';
     }
   }
 
