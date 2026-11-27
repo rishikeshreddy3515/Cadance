@@ -3,7 +3,11 @@
  * Loads and standardizes Urbanist and Doto font families
  */
 
-import { Platform } from 'react-native';
+import { Platform, TextStyle } from 'react-native';
+
+export const TABULAR_NUMS_STYLE: Pick<TextStyle, 'fontVariant'> = {
+  fontVariant: ['tabular-nums'],
+};
 
 export const FONTS = {
   urbanistLight: Platform.select({

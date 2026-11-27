@@ -7,16 +7,17 @@ import {
   StyleSheet,
   Switch,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
 import { ModalSafeContainer } from '../common/SafeArea';
+import { TimeField } from '../common/TimeField';
 import { useTheme } from '../../theme/useTheme';
 import { FONTS } from '../../theme/typography';
 import { useNotificationStore } from '../../store/useNotificationStore';
 import { notificationScheduler } from '../../services/notificationScheduler';
 import { isValidTimeHHMM, normalizeHHMM } from '../../utils/taskEditing';
+import { formatTimeForDisplay, validateOvernightWindow } from '../../utils/timePickerUtils';
 
 interface NotificationSettingsModalProps {
   visible: boolean;
@@ -50,14 +51,21 @@ export const NotificationSettingsModal: React.FC<NotificationSettingsModalProps>
   const handleSaveQuietWindow = async () => {
     const startNorm = normalizeHHMM(quietStartDraft);
     const endNorm = normalizeHHMM(quietEndDraft);
-    if (!startNorm || !endNorm || !isValidTimeHHMM(startNorm) || !isValidTimeHHMM(endNorm)) {
-      setFeedback('Enter valid 24-hour times in HH:MM format (e.g. 22:00 and 07:00).');
+    if (!isValidTimeHHMM(startNorm) || !isValidTimeHHMM(endNorm)) {
+      setFeedback('Please pick valid quiet start and quiet end times.');
+      return;
+    }
+    const validation = validateOvernightWindow(startNorm, endNorm);
+    if (!validation.valid) {
+      setFeedback(validation.error || 'Quiet hours start and end cannot be the same.');
       return;
     }
     await updateSettings({ quietStart: startNorm, quietEnd: endNorm });
     setQuietStartDraft(startNorm);
     setQuietEndDraft(endNorm);
-    setFeedback(`Quiet hours updated: ${startNorm} – ${endNorm}. Reminders rescheduled.`);
+    setFeedback(
+      `Quiet hours updated: ${formatTimeForDisplay(startNorm)} – ${formatTimeForDisplay(endNorm)}. Reminders rescheduled.`
+    );
   };
 
   const handleTest = async () => {
@@ -299,23 +307,19 @@ export const NotificationSettingsModal: React.FC<NotificationSettingsModalProps>
               <View style={styles.quietInputsWrap}>
                 <View style={styles.quietRow}>
                   <View style={{ flex: 1 }}>
-                    <Text style={[styles.leadLabel, { color: theme.secondaryText }]}>Quiet Start (24h)</Text>
-                    <TextInput
+                    <TimeField
+                      compact
+                      label="Quiet start"
                       value={quietStartDraft}
-                      onChangeText={setQuietStartDraft}
-                      placeholder="22:00"
-                      placeholderTextColor={theme.secondaryText}
-                      style={[styles.input, { color: theme.text, borderColor: theme.border }]}
+                      onChange={setQuietStartDraft}
                     />
                   </View>
                   <View style={{ flex: 1 }}>
-                    <Text style={[styles.leadLabel, { color: theme.secondaryText }]}>Quiet End (24h)</Text>
-                    <TextInput
+                    <TimeField
+                      compact
+                      label="Quiet end"
                       value={quietEndDraft}
-                      onChangeText={setQuietEndDraft}
-                      placeholder="07:00"
-                      placeholderTextColor={theme.secondaryText}
-                      style={[styles.input, { color: theme.text, borderColor: theme.border }]}
+                      onChange={setQuietEndDraft}
                     />
                   </View>
                 </View>

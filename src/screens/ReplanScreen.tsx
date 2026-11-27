@@ -11,7 +11,7 @@ import {
 } from 'react-native';
 import { SafeAreaView, useSafeInsets } from '../components/common/SafeArea';
 import { useTheme } from '../theme/useTheme';
-import { FONTS } from '../theme/typography';
+import { FONTS, TABULAR_NUMS_STYLE } from '../theme/typography';
 import { DotMatrixBackground } from '../components/common/DotMatrixBackground';
 import { useTaskStore } from '../store/useTaskStore';
 import { useEnergyStore } from '../store/useEnergyStore';
@@ -335,13 +335,13 @@ export const ReplanScreen: React.FC<ReplanScreenProps> = ({
                   </View>
 
                   <View style={styles.timeDiffRow}>
-                    <Text style={[styles.timeOld, { color: theme.secondaryText, fontFamily: FONTS.dotoBold }]}>
+                    <Text style={[styles.timeOld, TABULAR_NUMS_STYLE, { color: theme.secondaryText, fontFamily: FONTS.urbanistSemiBold }]}>
                       {change.originalStartTime}
                     </Text>
                     <Text style={[styles.arrowSym, { color: theme.secondaryText, fontFamily: FONTS.urbanistMedium }]}>
                       →
                     </Text>
-                    <Text style={[styles.timeNew, { color: theme.text, fontFamily: FONTS.dotoBold }]}>
+                    <Text style={[styles.timeNew, TABULAR_NUMS_STYLE, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
                       {change.newStartTime}
                     </Text>
                   </View>

@@ -12,8 +12,11 @@ import {
   Platform,
 } from 'react-native';
 import { SafeAreaView } from '../components/common/SafeArea';
+import { TimeField } from '../components/common/TimeField';
+import { DateField } from '../components/common/DateField';
+import { DurationPicker } from '../components/common/DurationPicker';
 import { useTheme } from '../theme/useTheme';
-import { FONTS } from '../theme/typography';
+import { FONTS, TABULAR_NUMS_STYLE } from '../theme/typography';
 import { CadenceActivity } from '../theme/colors';
 import { DotMatrixBackground } from '../components/common/DotMatrixBackground';
 import { useTaskStore } from '../store/useTaskStore';
@@ -37,6 +40,10 @@ import {
   isValidTimeHHMM,
   normalizeHHMM,
 } from '../utils/taskEditing';
+import {
+  formatTimeForDisplay,
+  validateTaskWindowBeforeBedtime,
+} from '../utils/timePickerUtils';
 import type { Task, TaskEnergyDemand, TaskPriority } from '../types/task';
 
 interface NewTaskScreenProps {
@@ -162,6 +169,17 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
     aiOverride && aiOverride.key === slotContextKey ? aiOverride.slot : deterministicSlot;
   const chosenTime = customTime.trim() || activeBestSlot.suggested_start_time || '09:00';
 
+  const sleepWindowValidation = useMemo(
+    () =>
+      validateTaskWindowBeforeBedtime(
+        chosenTime,
+        durationMinutes,
+        activeRoutineAtom?.wakeTime || '06:30',
+        activeRoutineAtom?.sleepTime || '22:30'
+      ),
+    [chosenTime, durationMinutes, activeRoutineAtom]
+  );
+
   const conflictResult = useMemo(() => {
     if (!isValidDateStr(scheduledDate) || !isValidTimeHHMM(chosenTime)) {
       return { hasConflict: false, conflictingTitles: [], summary: null };
@@ -220,8 +238,6 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
     { key: 'personal', label: 'Personal', tintBg: '#2F1E28', tintBorder: '#573149', tintText: '#D885A3' },
   ];
 
-  const durationOptions = [15, 30, 45, 60, 90, 120];
-
   const handleScheduleTask = async (useAiSlot: boolean = true) => {
     const finalTitle = title.trim();
     if (!finalTitle) {
@@ -231,12 +247,17 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
 
     const cleanDate = scheduledDate.trim();
     if (!isValidDateStr(cleanDate)) {
-      setFormError('Please enter a valid date (YYYY-MM-DD).');
+      setFormError('Please choose a valid date.');
       return;
     }
 
     if (useAiSlot && !isValidTimeHHMM(chosenTime)) {
-      setFormError('Please enter a valid 24-hour time (HH:MM).');
+      setFormError('Please choose a valid time.');
+      return;
+    }
+
+    if (useAiSlot && !sleepWindowValidation.valid) {
+      setFormError(sleepWindowValidation.error || 'Selected time falls outside your waking hours.');
       return;
     }
 
@@ -453,46 +474,12 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
                 <Text style={[styles.fieldLabel, { color: theme.secondaryText, fontFamily: FONTS.urbanistSemiBold }]}>
                   ESTIMATED DURATION
                 </Text>
-                <Text style={[styles.durationHighlight, { color: theme.primaryOlive, fontFamily: FONTS.dotoBold }]}>
+                <Text style={[styles.durationHighlight, TABULAR_NUMS_STYLE, { color: theme.primaryOlive, fontFamily: FONTS.urbanistBold }]}>
                   {durationMinutes} min
                 </Text>
               </View>
 
-              <View style={styles.durationChipsRow}>
-                {durationOptions.map((mins) => {
-                  const isSelected = durationMinutes === mins;
-                  return (
-                    <TouchableOpacity
-                      key={mins}
-                      style={[
-                        styles.durationChip,
-                        {
-                          backgroundColor: isSelected
-                            ? theme.primaryOlive
-                            : isDark
-                              ? 'rgba(24, 30, 22, 0.8)'
-                              : theme.primarySurface,
-                          borderColor: isSelected ? theme.primaryOlive : theme.border,
-                        },
-                      ]}
-                      onPress={() => setDurationMinutes(mins)}
-                      activeOpacity={0.8}
-                    >
-                      <Text
-                        style={[
-                          styles.durationChipText,
-                          {
-                            color: isSelected ? '#0A0B0D' : theme.text,
-                            fontFamily: isSelected ? FONTS.dotoBold : FONTS.urbanistMedium,
-                          },
-                        ]}
-                      >
-                        {mins}m
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
+              <DurationPicker value={durationMinutes} onChange={setDurationMinutes} />
             </View>
 
             {/* 5. Priority Selector (includes Urgent) */}
@@ -687,49 +674,18 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
                 </TouchableOpacity>
               </View>
 
-              <View style={{ flexDirection: 'row', gap: 10 }}>
-                <View
-                  style={[
-                    styles.inputWrapper,
-                    {
-                      flex: 1.3,
-                      height: 46,
-                      backgroundColor: isDark ? 'rgba(24, 30, 22, 0.8)' : 'rgba(252, 251, 247, 0.9)',
-                      borderColor: theme.border,
-                    },
-                  ]}
-                >
-                  <TextInput
-                    style={[styles.titleInput, { fontSize: 14, color: theme.text, fontFamily: FONTS.dotoBold }]}
-                    value={scheduledDate}
-                    onChangeText={setScheduledDate}
-                    placeholder="YYYY-MM-DD"
-                    placeholderTextColor={theme.secondaryText}
-                    autoCapitalize="none"
-                  />
-                </View>
-
-                <View
-                  style={[
-                    styles.inputWrapper,
-                    {
-                      flex: 1,
-                      height: 46,
-                      backgroundColor: isDark ? 'rgba(24, 30, 22, 0.8)' : 'rgba(252, 251, 247, 0.9)',
-                      borderColor: theme.border,
-                    },
-                  ]}
-                >
-                  <TextInput
-                    style={[styles.titleInput, { fontSize: 14, color: theme.text, fontFamily: FONTS.dotoBold }]}
-                    value={customTime}
-                    onChangeText={setCustomTime}
-                    placeholder={activeBestSlot.suggested_start_time || '09:00'}
-                    placeholderTextColor={theme.secondaryText}
-                    keyboardType="numbers-and-punctuation"
-                    autoCapitalize="none"
-                  />
-                </View>
+              <View style={{ gap: 10 }}>
+                <DateField
+                  label="Date"
+                  value={scheduledDate}
+                  onChange={setScheduledDate}
+                />
+                <TimeField
+                  label="Time"
+                  value={chosenTime}
+                  onChange={setCustomTime}
+                  error={sleepWindowValidation.valid ? null : sleepWindowValidation.error}
+                />
               </View>
 
               {conflictResult.hasConflict && conflictResult.summary ? (
@@ -778,8 +734,8 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
                 {isAiFetching ? (
                   <ActivityIndicator size="small" color={theme.primaryOlive} />
                 ) : (
-                  <Text style={[styles.aiTimeBadge, { color: theme.primaryOlive, fontFamily: FONTS.dotoBold }]}>
-                    {chosenTime}
+                  <Text style={[styles.aiTimeBadge, TABULAR_NUMS_STYLE, { color: theme.primaryOlive, fontFamily: FONTS.urbanistBold }]}>
+                    {formatTimeForDisplay(chosenTime)}
                   </Text>
                 )}
               </View>
@@ -788,7 +744,7 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
                 {isAiFetching
                   ? 'Consulting Cadence AI chronobiology engine...'
                   : customTime
-                    ? `Manually scheduled at ${customTime}`
+                    ? `Manually scheduled at ${formatTimeForDisplay(customTime)}`
                     : activeBestSlot.reason}
               </Text>
 

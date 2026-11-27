@@ -10,8 +10,9 @@ import {
   Platform,
 } from 'react-native';
 import { SafeAreaView, useSafeInsets } from '../components/common/SafeArea';
+import { TimeField } from '../components/common/TimeField';
 import { useTheme } from '../theme/useTheme';
-import { FONTS } from '../theme/typography';
+import { FONTS, TABULAR_NUMS_STYLE } from '../theme/typography';
 import { DotMatrixBackground } from '../components/common/DotMatrixBackground';
 import { supabase, getAuthenticatedSupabaseUser } from '../api/supabaseClient';
 import { STORAGE_KEYS, storage } from '../utils/storage';
@@ -25,6 +26,7 @@ import {
   computeSleepDurationHours,
   normalizeRoutineHHMM,
 } from '../utils/routinePersistence';
+import { formatTimeForDisplay, validateWakeAndBedtime } from '../utils/timePickerUtils';
 
 interface OnboardingScreenProps {
   onComplete?: () => void;
@@ -32,9 +34,6 @@ interface OnboardingScreenProps {
 }
 
 export type ChronotypePreference = 'morning' | 'afternoon' | 'evening';
-
-const WAKE_TIMES = ['05:30', '06:00', '06:30', '07:00', '07:30', '08:00', '08:30', '09:00'];
-const SLEEP_TIMES = ['21:00', '21:30', '22:00', '22:30', '23:00', '23:30', '00:00', '00:30'];
 
 export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
   onComplete,
@@ -96,7 +95,16 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
     };
   }, [wakeTime, sleepTime, chronoCategory]);
 
+  const sleepValidation = useMemo(
+    () => validateWakeAndBedtime(wakeTime, sleepTime),
+    [wakeTime, sleepTime]
+  );
+
   const handleFinishOnboarding = async () => {
+    if (!sleepValidation.valid) {
+      setSubmitError(sleepValidation.error || 'Check your wake time and bedtime.');
+      return;
+    }
     setIsSubmitting(true);
     setSubmitError(null);
     try {
@@ -226,41 +234,14 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
               </Text>
             </View>
 
-            <View style={styles.chipsRow}>
-              {WAKE_TIMES.map((time) => {
-                const isSelected = wakeTime === time;
-                return (
-                  <TouchableOpacity
-                    key={time}
-                    style={[
-                      styles.chip,
-                      {
-                        backgroundColor: isSelected
-                          ? theme.primaryOlive
-                          : isDark
-                          ? 'rgba(255, 255, 255, 0.05)'
-                          : '#EDE9DF',
-                        borderColor: isSelected ? theme.primaryOlive : theme.border,
-                      },
-                    ]}
-                    onPress={() => setWakeTime(time)}
-                    activeOpacity={0.8}
-                  >
-                    <Text
-                      style={[
-                        styles.chipText,
-                        {
-                          color: isSelected ? '#0A0B0D' : theme.text,
-                          fontFamily: isSelected ? FONTS.dotoBold : FONTS.urbanistMedium,
-                        },
-                      ]}
-                    >
-                      {time}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
+            <TimeField
+              label="Wake time"
+              value={wakeTime}
+              onChange={(val) => {
+                setWakeTime(val);
+                if (submitError) setSubmitError(null);
+              }}
+            />
           </View>
 
           {/* Question 2 */}
@@ -277,41 +258,20 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
               </Text>
             </View>
 
-            <View style={styles.chipsRow}>
-              {SLEEP_TIMES.map((time) => {
-                const isSelected = sleepTime === time;
-                return (
-                  <TouchableOpacity
-                    key={time}
-                    style={[
-                      styles.chip,
-                      {
-                        backgroundColor: isSelected
-                          ? theme.primaryOlive
-                          : isDark
-                          ? 'rgba(255, 255, 255, 0.05)'
-                          : '#EDE9DF',
-                        borderColor: isSelected ? theme.primaryOlive : theme.border,
-                      },
-                    ]}
-                    onPress={() => setSleepTime(time)}
-                    activeOpacity={0.8}
-                  >
-                    <Text
-                      style={[
-                        styles.chipText,
-                        {
-                          color: isSelected ? '#0A0B0D' : theme.text,
-                          fontFamily: isSelected ? FONTS.dotoBold : FONTS.urbanistMedium,
-                        },
-                      ]}
-                    >
-                      {time}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
+            <TimeField
+              label="Bedtime"
+              value={sleepTime}
+              onChange={(val) => {
+                setSleepTime(val);
+                if (submitError) setSubmitError(null);
+              }}
+              hint={
+                sleepValidation.valid
+                  ? `${sleepValidation.sleepHours}h sleep${sleepValidation.crossesMidnight ? ' · past midnight' : ''}`
+                  : undefined
+              }
+              error={sleepValidation.valid ? null : sleepValidation.error}
+            />
           </View>
 
           {/* Question 3 */}
@@ -405,8 +365,8 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                     Peak Focus Window
                   </Text>
                 </View>
-                <Text style={[styles.intervalValue, { color: theme.text, fontFamily: FONTS.dotoBold }]}>
-                  {calculatedWindows.peakStart} – {calculatedWindows.peakEnd}
+                <Text style={[styles.intervalValue, TABULAR_NUMS_STYLE, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
+                  {formatTimeForDisplay(calculatedWindows.peakStart)} – {formatTimeForDisplay(calculatedWindows.peakEnd)}
                 </Text>
               </View>
 
@@ -417,8 +377,8 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                     Energy Slump Window
                   </Text>
                 </View>
-                <Text style={[styles.intervalValue, { color: theme.text, fontFamily: FONTS.dotoBold }]}>
-                  {calculatedWindows.slumpStart} – {calculatedWindows.slumpEnd}
+                <Text style={[styles.intervalValue, TABULAR_NUMS_STYLE, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
+                  {formatTimeForDisplay(calculatedWindows.slumpStart)} – {formatTimeForDisplay(calculatedWindows.slumpEnd)}
                 </Text>
               </View>
 
@@ -429,8 +389,8 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                     Caffeine Cutoff
                   </Text>
                 </View>
-                <Text style={[styles.intervalValue, { color: theme.text, fontFamily: FONTS.dotoBold }]}>
-                  {calculatedWindows.caffeineCutoff}
+                <Text style={[styles.intervalValue, TABULAR_NUMS_STYLE, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
+                  {formatTimeForDisplay(calculatedWindows.caffeineCutoff)}
                 </Text>
               </View>
 
@@ -441,8 +401,8 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                     Second Wind Window
                   </Text>
                 </View>
-                <Text style={[styles.intervalValue, { color: theme.text, fontFamily: FONTS.dotoBold }]}>
-                  {calculatedWindows.secondWindStart} – {calculatedWindows.secondWindEnd}
+                <Text style={[styles.intervalValue, TABULAR_NUMS_STYLE, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
+                  {formatTimeForDisplay(calculatedWindows.secondWindStart)} – {formatTimeForDisplay(calculatedWindows.secondWindEnd)}
                 </Text>
               </View>
             </View>

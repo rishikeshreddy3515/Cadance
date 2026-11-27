@@ -10,7 +10,7 @@ import {
 } from 'react-native';
 import { SafeAreaView, useTabBarBottomPadding } from '../components/common/SafeArea';
 import { useTheme } from '../theme/useTheme';
-import { FONTS } from '../theme/typography';
+import { FONTS, TABULAR_NUMS_STYLE } from '../theme/typography';
 import { DotMatrixBackground } from '../components/common/DotMatrixBackground';
 import { TickGauge } from '../components/common/TickGauge';
 import { useEnergyStore } from '../store/useEnergyStore';
@@ -148,7 +148,7 @@ export const EnergyStatusScreen: React.FC<EnergyStatusScreenProps> = ({
               Energy status
             </Text>
             <Text style={[styles.nowText, { color: theme.secondaryText, fontFamily: FONTS.urbanistMedium }]}>
-              Now <Text style={{ fontFamily: FONTS.dotoBold, color: theme.text }}>{nowParts.hhmm}</Text>
+              Now <Text style={[TABULAR_NUMS_STYLE, { fontFamily: FONTS.urbanistBold, color: theme.text }]}>{nowParts.hhmm}</Text>
             </Text>
           </View>
 
@@ -168,7 +168,7 @@ export const EnergyStatusScreen: React.FC<EnergyStatusScreenProps> = ({
             <Text style={[styles.pillTitle, { color: theme.tints.tealTint.text, fontFamily: FONTS.urbanistSemiBold }]}>
               Peak{' '}
             </Text>
-            <Text style={[styles.pillTime, { color: theme.tints.tealTint.text, fontFamily: FONTS.dotoBold }]}>
+            <Text style={[styles.pillTime, TABULAR_NUMS_STYLE, { color: theme.tints.tealTint.text, fontFamily: FONTS.urbanistBold }]}>
               {peakStart} – {peakEnd}
             </Text>
             <Text style={[styles.pillArrow, { color: theme.tints.tealTint.text, fontFamily: FONTS.urbanistBold }]}>
@@ -189,13 +189,13 @@ export const EnergyStatusScreen: React.FC<EnergyStatusScreenProps> = ({
                   Sleep
                 </Text>
                 {sleepH !== null && sleepM !== null ? (
-                  <Text style={[styles.flankValue, { color: theme.text }]}>
-                    <Text style={{ fontFamily: FONTS.dotoBold }}>{sleepH}</Text>
+                  <Text style={[styles.flankValue, TABULAR_NUMS_STYLE, { color: theme.text }]}>
+                    <Text style={{ fontFamily: FONTS.urbanistBold }}>{sleepH}</Text>
                     <Text style={{ fontFamily: FONTS.urbanistMedium }}>h </Text>
-                    <Text style={{ fontFamily: FONTS.dotoBold }}>{String(sleepM).padStart(2, '0')}</Text>
+                    <Text style={{ fontFamily: FONTS.urbanistBold }}>{String(sleepM).padStart(2, '0')}</Text>
                   </Text>
                 ) : (
-                  <Text style={[styles.flankValue, { color: theme.secondaryText, fontFamily: FONTS.dotoBold }]}>
+                  <Text style={[styles.flankValue, TABULAR_NUMS_STYLE, { color: theme.secondaryText, fontFamily: FONTS.urbanistBold }]}>
                     --
                   </Text>
                 )}
@@ -225,12 +225,12 @@ export const EnergyStatusScreen: React.FC<EnergyStatusScreenProps> = ({
                   HRV
                 </Text>
                 {hrvValue !== null ? (
-                  <Text style={[styles.flankValue, { color: theme.text }]}>
-                    <Text style={{ fontFamily: FONTS.dotoBold }}>{hrvValue}</Text>
+                  <Text style={[styles.flankValue, TABULAR_NUMS_STYLE, { color: theme.text }]}>
+                    <Text style={{ fontFamily: FONTS.urbanistBold }}>{hrvValue}</Text>
                     <Text style={{ fontFamily: FONTS.urbanistMedium }}> ms</Text>
                   </Text>
                 ) : (
-                  <Text style={[styles.flankValue, { color: theme.secondaryText, fontFamily: FONTS.dotoBold }]}>
+                  <Text style={[styles.flankValue, TABULAR_NUMS_STYLE, { color: theme.secondaryText, fontFamily: FONTS.urbanistBold }]}>
                     --
                   </Text>
                 )}
@@ -282,7 +282,7 @@ export const EnergyStatusScreen: React.FC<EnergyStatusScreenProps> = ({
                 <Text style={[styles.subTimeLabel, { color: theme.secondaryText, fontFamily: FONTS.urbanistMedium }]}>
                   Now{' '}
                 </Text>
-                <Text style={[styles.subTimeValue, { color: theme.text, fontFamily: FONTS.dotoBold }]}>
+                <Text style={[styles.subTimeValue, TABULAR_NUMS_STYLE, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
                   {nowParts.hhmm}
                 </Text>
               </View>
@@ -296,7 +296,7 @@ export const EnergyStatusScreen: React.FC<EnergyStatusScreenProps> = ({
                 <Text style={[styles.subTimeLabel, { color: theme.secondaryText, fontFamily: FONTS.urbanistMedium }]}>
                   Wind-down{' '}
                 </Text>
-                <Text style={[styles.subTimeValue, { color: theme.text, fontFamily: FONTS.dotoBold }]}>
+                <Text style={[styles.subTimeValue, TABULAR_NUMS_STYLE, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
                   {windDownTime}
                 </Text>
               </View>
@@ -320,12 +320,12 @@ export const EnergyStatusScreen: React.FC<EnergyStatusScreenProps> = ({
                   Resting HR
                 </Text>
                 {restingHrValue !== null ? (
-                  <Text style={[styles.metricCardVal, { color: theme.text }]}>
-                    <Text style={{ fontFamily: FONTS.dotoBold, fontSize: 20 }}>{restingHrValue}</Text>
+                  <Text style={[styles.metricCardVal, TABULAR_NUMS_STYLE, { color: theme.text }]}>
+                    <Text style={{ fontFamily: FONTS.urbanistBold, fontSize: 20 }}>{restingHrValue}</Text>
                     <Text style={{ fontFamily: FONTS.urbanistMedium, fontSize: 14 }}> bpm</Text>
                   </Text>
                 ) : (
-                  <Text style={[styles.metricCardVal, { color: theme.secondaryText, fontFamily: FONTS.dotoBold, fontSize: 18 }]}>
+                  <Text style={[styles.metricCardVal, TABULAR_NUMS_STYLE, { color: theme.secondaryText, fontFamily: FONTS.urbanistBold, fontSize: 18 }]}>
                     -- bpm
                   </Text>
                 )}
@@ -362,9 +362,10 @@ export const EnergyStatusScreen: React.FC<EnergyStatusScreenProps> = ({
                 <Text
                   style={[
                     styles.metricCardVal,
+                    TABULAR_NUMS_STYLE,
                     {
                       color: theme.tints.peachTint.text,
-                      fontFamily: FONTS.dotoBold,
+                      fontFamily: FONTS.urbanistBold,
                       fontSize: 20,
                     },
                   ]}
@@ -375,6 +376,7 @@ export const EnergyStatusScreen: React.FC<EnergyStatusScreenProps> = ({
               <Text
                 style={[
                   styles.metricCardSubtitle,
+                  TABULAR_NUMS_STYLE,
                   {
                     color: isDark ? 'rgba(235, 177, 149, 0.85)' : 'rgba(110, 62, 44, 0.85)',
                     fontFamily: FONTS.urbanistRegular,
@@ -385,8 +387,8 @@ export const EnergyStatusScreen: React.FC<EnergyStatusScreenProps> = ({
                   'Cutoff passed · Switch to decaf/water'
                 ) : (
                   <>
-                    in <Text style={{ fontFamily: FONTS.dotoBold }}>{caffeineCountdown.hours}</Text>h{' '}
-                    <Text style={{ fontFamily: FONTS.dotoBold }}>{caffeineCountdown.mins}</Text>m
+                    in <Text style={{ fontFamily: FONTS.urbanistBold }}>{caffeineCountdown.hours}</Text>h{' '}
+                    <Text style={{ fontFamily: FONTS.urbanistBold }}>{caffeineCountdown.mins}</Text>m
                   </>
                 )}
               </Text>

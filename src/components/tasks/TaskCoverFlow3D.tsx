@@ -19,7 +19,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { BlurView } from 'expo-blur';
 import { useTheme } from '../../theme/useTheme';
-import { FONTS } from '../../theme/typography';
+import { FONTS, TABULAR_NUMS_STYLE } from '../../theme/typography';
 import { CadenceActivity, ACTIVITY_COLORS } from '../../theme/colors';
 
 export interface CoverFlowTaskItem {
@@ -449,9 +449,10 @@ const CoverFlowCard: React.FC<CoverFlowCardProps> = ({
           <Text
             style={[
               styles.dotoDurationValue,
+              TABULAR_NUMS_STYLE,
               {
                 color: isDark ? '#FCFBF7' : '#161C14',
-                fontFamily: FONTS.dotoBold,
+                fontFamily: FONTS.urbanistBold,
               },
             ]}
           >

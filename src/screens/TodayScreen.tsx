@@ -13,7 +13,7 @@ import {
 import { SafeAreaView, useTabBarBottomPadding } from '../components/common/SafeArea';
 import { Canvas, Circle, RadialGradient, vec } from '@shopify/react-native-skia';
 import { useTheme } from '../theme/useTheme';
-import { FONTS } from '../theme/typography';
+import { FONTS, TABULAR_NUMS_STYLE } from '../theme/typography';
 import { ACTIVITY_COLORS, CadenceActivity } from '../theme/colors';
 import { DotMatrixBackground } from '../components/common/DotMatrixBackground';
 import { TickGauge } from '../components/common/TickGauge';
@@ -383,7 +383,7 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({
                 </Text>
               </View>
 
-              <Text style={[styles.readinessMetric, { color: theme.text, fontFamily: FONTS.dotoBold }]}>
+              <Text style={[styles.readinessMetric, TABULAR_NUMS_STYLE, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
                 {heroPercentage}%
               </Text>
             </View>
@@ -555,7 +555,7 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({
                         </View>
                       </View>
 
-                      <Text style={[styles.eventTimeText, { color: theme.text, fontFamily: FONTS.dotoBold }]}>
+                      <Text style={[styles.eventTimeText, TABULAR_NUMS_STYLE, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
                         {item.time}
                       </Text>
                     </TouchableOpacity>

@@ -8,7 +8,7 @@ import {
   StatusBar,
 } from 'react-native';
 import { useTheme } from '../../theme/useTheme';
-import { FONTS } from '../../theme/typography';
+import { FONTS, TABULAR_NUMS_STYLE } from '../../theme/typography';
 import { CadenceActivity, ACTIVITY_COLORS } from '../../theme/colors';
 import { TiltCard3D } from '../common/TiltCard3D';
 import { Task } from '../../types/task';
@@ -169,9 +169,8 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
                 {task.title}
               </Text>
 
-              {/* Large Doto Dot-Matrix Duration */}
               <View style={styles.durationBlock}>
-                <Text style={[styles.durationNumber, { color: theme.text, fontFamily: FONTS.dotoBold }]}>
+                <Text style={[styles.durationNumber, TABULAR_NUMS_STYLE, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
                   {duration}
                 </Text>
                 <Text style={[styles.durationUnit, { color: theme.secondaryText, fontFamily: FONTS.urbanistMedium }]}>
@@ -179,7 +178,6 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
                 </Text>
               </View>
 
-              {/* Chronobiology Slot Capsule */}
               <View
                 style={[
                   styles.slotCapsule,
@@ -190,7 +188,7 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
                 ]}
               >
                 <Text style={styles.slotClockIcon}>🕒</Text>
-                <Text style={[styles.slotTimeText, { color: theme.text, fontFamily: FONTS.dotoBold }]}>
+                <Text style={[styles.slotTimeText, TABULAR_NUMS_STYLE, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
                   {displayTime}
                 </Text>
                 <Text style={[styles.slotWindowText, { color: theme.secondaryText, fontFamily: FONTS.urbanistMedium }]}>

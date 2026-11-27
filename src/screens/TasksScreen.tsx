@@ -11,7 +11,7 @@ import {
 } from 'react-native';
 import { SafeAreaView, useTabBarBottomPadding } from '../components/common/SafeArea';
 import { useTheme } from '../theme/useTheme';
-import { FONTS } from '../theme/typography';
+import { FONTS, TABULAR_NUMS_STYLE } from '../theme/typography';
 import { CadenceActivity, ACTIVITY_COLORS } from '../theme/colors';
 import { DotMatrixBackground } from '../components/common/DotMatrixBackground';
 import { TaskCoverFlow3D, CoverFlowTaskItem } from '../components/tasks/TaskCoverFlow3D';
@@ -235,7 +235,7 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
                   Task alignment
                 </Text>
                 <Text style={[styles.summaryTaskCount, { color: theme.secondaryText, fontFamily: FONTS.urbanistRegular }]}>
-                  <Text style={{ fontFamily: FONTS.dotoBold }}>{totalTasks}</Text> total task
+                  <Text style={[TABULAR_NUMS_STYLE, { fontFamily: FONTS.urbanistBold }]}>{totalTasks}</Text> total task
                   {totalTasks === 1 ? '' : 's'}
                 </Text>
               </View>
@@ -246,7 +246,7 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
             </View>
 
             <View style={styles.summaryMetricRow}>
-              <Text style={[styles.percentageDoto, { color: theme.text, fontFamily: FONTS.dotoBold }]}>
+              <Text style={[styles.percentageDoto, TABULAR_NUMS_STYLE, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
                 {peakPercentage}%
               </Text>
               <Text style={[styles.percentageSubtitle, { color: theme.secondaryText, fontFamily: FONTS.urbanistRegular }]}>
@@ -314,7 +314,7 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
               <Text style={[styles.sectionSubtitle, { color: theme.secondaryText, fontFamily: FONTS.urbanistSemiBold }]}>
                 3D TASK DECK
               </Text>
-              <Text style={[styles.cardCounter, { color: theme.primaryOlive, fontFamily: FONTS.dotoBold }]}>
+              <Text style={[styles.cardCounter, TABULAR_NUMS_STYLE, { color: theme.primaryOlive, fontFamily: FONTS.urbanistBold }]}>
                 {coverFlowItems.length > 0 ? `${safeCoverIndex + 1} / ${coverFlowItems.length}` : '0 / 0'}
               </Text>
             </View>
@@ -438,13 +438,13 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
                       <View style={styles.taskMetaRow}>
                         <View style={[styles.categoryDot, { backgroundColor: color }]} />
                         <Text style={[styles.categoryName, { color: theme.secondaryText, fontFamily: FONTS.urbanistMedium }]}>
-                          {spec.label} · <Text style={{ fontFamily: FONTS.dotoBold }}>{t.estimatedDurationMinutes}</Text> min
+                          {spec.label} · <Text style={[TABULAR_NUMS_STYLE, { fontFamily: FONTS.urbanistBold }]}>{t.estimatedDurationMinutes}</Text> min
                         </Text>
                       </View>
                     </View>
 
                     {localParts && (
-                      <Text style={[styles.scheduledTimeDoto, { color: theme.text, fontFamily: FONTS.dotoBold, marginRight: 6 }]}>
+                      <Text style={[styles.scheduledTimeDoto, TABULAR_NUMS_STYLE, { color: theme.text, fontFamily: FONTS.urbanistBold, marginRight: 6 }]}>
                         {localParts.hhmm}
                       </Text>
                     )}

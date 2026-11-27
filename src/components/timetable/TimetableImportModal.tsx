@@ -13,8 +13,11 @@ import {
   View,
 } from 'react-native';
 import { ModalSafeContainer } from '../common/SafeArea';
+import { DateField } from '../common/DateField';
+import { TimeField } from '../common/TimeField';
 import { useTheme } from '../../theme/useTheme';
-import { FONTS } from '../../theme/typography';
+import { FONTS, TABULAR_NUMS_STYLE } from '../../theme/typography';
+import { validateSemesterDateRange } from '../../utils/timePickerUtils';
 import {
   TimetableImportOutcome,
   timetableImportService,
@@ -30,7 +33,7 @@ import {
   getLocalDateString,
   shiftDateString,
 } from '../../utils/timezone';
-import { isValidDateStr, normalizeHHMM } from '../../utils/taskEditing';
+import { normalizeHHMM } from '../../utils/taskEditing';
 
 interface TimetableImportModalProps {
   visible: boolean;
@@ -145,8 +148,9 @@ export const TimetableImportModal: React.FC<TimetableImportModalProps> = ({
       setStatusMessage('Add or import at least one class before saving.');
       return;
     }
-    if (!isValidDateStr(semesterStart) || !isValidDateStr(semesterEnd) || semesterEnd < semesterStart) {
-      setStatusMessage('Enter valid Semester Start and Semester End dates (YYYY-MM-DD, end >= start).');
+    const dateValidation = validateSemesterDateRange(semesterStart, semesterEnd);
+    if (!dateValidation.valid) {
+      setStatusMessage(dateValidation.error || 'Semester end date must be on or after the start date.');
       return;
     }
 
@@ -408,26 +412,28 @@ export const TimetableImportModal: React.FC<TimetableImportModalProps> = ({
                   <View style={[styles.windowCard, { backgroundColor: theme.primarySurface, borderColor: theme.border }]}>
                     <View style={styles.dateRow}>
                       <View style={styles.dateField}>
-                        <Text style={[styles.fieldLabel, { color: theme.secondaryText }]}>Semester Start</Text>
-                        <TextInput
+                        <DateField
+                          compact
+                          label="Semester start"
                           value={semesterStart}
-                          onChangeText={setSemesterStart}
-                          placeholder="YYYY-MM-DD"
-                          placeholderTextColor={theme.secondaryText}
-                          style={[styles.input, { color: theme.text, borderColor: theme.border }]}
+                          onChange={setSemesterStart}
                         />
                       </View>
                       <View style={styles.dateField}>
-                        <Text style={[styles.fieldLabel, { color: theme.secondaryText }]}>Semester End</Text>
-                        <TextInput
+                        <DateField
+                          compact
+                          label="Semester end"
                           value={semesterEnd}
-                          onChangeText={setSemesterEnd}
-                          placeholder="YYYY-MM-DD"
-                          placeholderTextColor={theme.secondaryText}
-                          style={[styles.input, { color: theme.text, borderColor: theme.border }]}
+                          onChange={setSemesterEnd}
                         />
                       </View>
                     </View>
+                    {(() => {
+                      const rangeCheck = validateSemesterDateRange(semesterStart, semesterEnd);
+                      return !rangeCheck.valid && rangeCheck.error ? (
+                        <Text style={[styles.issueText, { marginTop: 8 }]}>{rangeCheck.error}</Text>
+                      ) : null;
+                    })()}
 
                     <TouchableOpacity
                       style={styles.toggleRow}
@@ -504,23 +510,19 @@ export const TimetableImportModal: React.FC<TimetableImportModalProps> = ({
 
                         <View style={styles.dateRow}>
                           <View style={styles.dateField}>
-                            <Text style={[styles.fieldLabel, { color: theme.secondaryText }]}>Start (24h)</Text>
-                            <TextInput
+                            <TimeField
+                              compact
+                              label="Start"
                               value={draft.startTime}
-                              onChangeText={(v) => updateDraft(draft.id, { startTime: v })}
-                              placeholder="09:00"
-                              placeholderTextColor={theme.secondaryText}
-                              style={[styles.input, { color: theme.text, borderColor: theme.border }]}
+                              onChange={(v) => updateDraft(draft.id, { startTime: v })}
                             />
                           </View>
                           <View style={styles.dateField}>
-                            <Text style={[styles.fieldLabel, { color: theme.secondaryText }]}>End (24h)</Text>
-                            <TextInput
+                            <TimeField
+                              compact
+                              label="End"
                               value={draft.endTime}
-                              onChangeText={(v) => updateDraft(draft.id, { endTime: v })}
-                              placeholder="10:15"
-                              placeholderTextColor={theme.secondaryText}
-                              style={[styles.input, { color: theme.text, borderColor: theme.border }]}
+                              onChange={(v) => updateDraft(draft.id, { endTime: v })}
                             />
                           </View>
                         </View>
@@ -616,18 +618,22 @@ export const TimetableImportModal: React.FC<TimetableImportModalProps> = ({
                                 style={[styles.input, { color: theme.text, borderColor: theme.border, marginBottom: 8 }]}
                               />
                               <View style={styles.dateRow}>
-                                <TextInput
-                                  value={editStart}
-                                  onChangeText={setEditStart}
-                                  placeholder="09:00"
-                                  style={[styles.input, { flex: 1, color: theme.text, borderColor: theme.border }]}
-                                />
-                                <TextInput
-                                  value={editEnd}
-                                  onChangeText={setEditEnd}
-                                  placeholder="10:00"
-                                  style={[styles.input, { flex: 1, color: theme.text, borderColor: theme.border }]}
-                                />
+                                <View style={{ flex: 1 }}>
+                                  <TimeField
+                                    compact
+                                    label="Start"
+                                    value={editStart}
+                                    onChange={setEditStart}
+                                  />
+                                </View>
+                                <View style={{ flex: 1 }}>
+                                  <TimeField
+                                    compact
+                                    label="End"
+                                    value={editEnd}
+                                    onChange={setEditEnd}
+                                  />
+                                </View>
                               </View>
                               <TextInput
                                 value={editLocation}
@@ -656,7 +662,7 @@ export const TimetableImportModal: React.FC<TimetableImportModalProps> = ({
                               <Text style={[styles.savedTitle, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
                                 {cls.title}
                               </Text>
-                              <Text style={[styles.savedMeta, { color: theme.secondaryText }]}>
+                              <Text style={[styles.savedMeta, TABULAR_NUMS_STYLE, { color: theme.secondaryText }]}>
                                 {DAY_LABELS[cls.dayOfWeek] || 'Day'} · {cls.startTime}–{cls.endTime}
                                 {cls.location ? ` · ${cls.location}` : ''}
                               </Text>

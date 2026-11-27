@@ -9,7 +9,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from '../common/SafeArea';
 import { useTheme } from '../../theme/useTheme';
-import { FONTS } from '../../theme/typography';
+import { FONTS, TABULAR_NUMS_STYLE } from '../../theme/typography';
 import { useFocusStore } from '../../store/useFocusStore';
 import {
   computeFocusElapsedMs,
@@ -83,7 +83,7 @@ export const FocusSessionModal: React.FC = () => {
           </Text>
 
           <View style={[styles.timerCircle, { borderColor: isFinished ? theme.primaryOlive : theme.border, backgroundColor: theme.primarySurface }]}>
-            <Text style={[styles.timerText, { color: theme.text, fontFamily: FONTS.dotoBold }]}>
+            <Text style={[styles.timerText, TABULAR_NUMS_STYLE, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
               {isFinished ? '00:00' : formatDurationMMSS(remainingMs)}
             </Text>
             <Text style={[styles.elapsedLabel, { color: theme.secondaryText }]}>

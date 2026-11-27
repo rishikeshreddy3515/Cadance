@@ -10,8 +10,9 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView, useTabBarBottomPadding } from '../components/common/SafeArea';
+import { TimeField } from '../components/common/TimeField';
 import { useTheme } from '../theme/useTheme';
-import { FONTS } from '../theme/typography';
+import { FONTS, TABULAR_NUMS_STYLE } from '../theme/typography';
 import { DotMatrixBackground } from '../components/common/DotMatrixBackground';
 import { CadenceTabBar, NavTab } from '../navigation/CadenceTabBar';
 import { RhythmSetupModal } from '../components/energy/RhythmSetupModal';
@@ -21,7 +22,9 @@ import { useAuthStore } from '../store/useAuthStore';
 import { useEnergyStore } from '../store/useEnergyStore';
 import { syncService, IntegrationStatusSummary } from '../services/syncService';
 import { calculateCircadianPhases } from '../engine/circadianEngine';
-import { getDeviceTimezone } from '../utils/timezone';
+import { decimalHourToTime, getDeviceTimezone, timeToDecimalHour } from '../utils/timezone';
+import { computeSleepDurationHours } from '../utils/routinePersistence';
+import { formatTimeForDisplay } from '../utils/timePickerUtils';
 
 interface ProfileScreenProps {
   onNavigateTab?: (tab: NavTab) => void;
@@ -41,7 +44,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   const { theme, isDark, toggleTheme } = useTheme();
   const bottomPad = useTabBarBottomPadding();
   const { user, profile, signOut } = useAuthStore();
-  const { activeRoutineAtom } = useEnergyStore();
+  const { activeRoutineAtom, setActiveRoutine } = useEnergyStore();
 
   const [showRhythmModal, setShowRhythmModal] = useState(false);
   const [showTimetableModal, setShowTimetableModal] = useState(false);
@@ -190,6 +193,49 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
               </TouchableOpacity>
             </View>
 
+            <View style={{ gap: 10, marginBottom: 12 }}>
+              <TimeField
+                label="Wake time"
+                value={(activeRoutineAtom?.wakeTime || '06:30').slice(0, 5)}
+                onChange={(nextWake) => {
+                  const bed = (activeRoutineAtom?.sleepTime || '22:30').slice(0, 5);
+                  const sleepHours = computeSleepDurationHours(nextWake, bed);
+                  const windDown = decimalHourToTime(timeToDecimalHour(bed) - 1.0);
+                  void setActiveRoutine({
+                    ...activeRoutineAtom,
+                    wakeTime: nextWake,
+                    wake_time: `${nextWake}:00`,
+                    windDownTime: windDown,
+                    wind_down_time: `${windDown}:00`,
+                    targetSleepHours: sleepHours,
+                    isDefault: false,
+                    updatedAt: new Date().toISOString(),
+                    updated_at: new Date().toISOString(),
+                  });
+                }}
+              />
+              <TimeField
+                label="Bedtime"
+                value={(activeRoutineAtom?.sleepTime || '22:30').slice(0, 5)}
+                onChange={(nextBed) => {
+                  const wake = (activeRoutineAtom?.wakeTime || '06:30').slice(0, 5);
+                  const sleepHours = computeSleepDurationHours(wake, nextBed);
+                  const windDown = decimalHourToTime(timeToDecimalHour(nextBed) - 1.0);
+                  void setActiveRoutine({
+                    ...activeRoutineAtom,
+                    sleepTime: nextBed,
+                    sleep_time: `${nextBed}:00`,
+                    windDownTime: windDown,
+                    wind_down_time: `${windDown}:00`,
+                    targetSleepHours: sleepHours,
+                    isDefault: false,
+                    updatedAt: new Date().toISOString(),
+                    updated_at: new Date().toISOString(),
+                  });
+                }}
+              />
+            </View>
+
             <View style={styles.habitsGrid}>
               <View style={[styles.habitItem, { backgroundColor: theme.secondarySurface }]}>
                 <Text style={[styles.habitLabel, { color: theme.secondaryText }]}>Chronotype</Text>
@@ -206,44 +252,30 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
               </View>
 
               <View style={[styles.habitItem, { backgroundColor: theme.secondarySurface }]}>
-                <Text style={[styles.habitLabel, { color: theme.secondaryText }]}>Wake Time</Text>
-                <Text style={[styles.habitValue, { color: theme.text, fontFamily: FONTS.dotoBold }]}>
-                  {(activeRoutineAtom?.wakeTime || '06:30').slice(0, 5)}
-                </Text>
-              </View>
-
-              <View style={[styles.habitItem, { backgroundColor: theme.secondarySurface }]}>
-                <Text style={[styles.habitLabel, { color: theme.secondaryText }]}>Bedtime</Text>
-                <Text style={[styles.habitValue, { color: theme.text, fontFamily: FONTS.dotoBold }]}>
-                  {(activeRoutineAtom?.sleepTime || '22:30').slice(0, 5)}
-                </Text>
-              </View>
-
-              <View style={[styles.habitItem, { backgroundColor: theme.secondarySurface }]}>
                 <Text style={[styles.habitLabel, { color: theme.secondaryText }]}>Peak Focus</Text>
-                <Text style={[styles.habitValue, { color: '#38BDF8', fontFamily: FONTS.dotoBold }]}>
-                  {phases.morningPeakFocus.start} – {phases.morningPeakFocus.end}
+                <Text style={[styles.habitValue, TABULAR_NUMS_STYLE, { color: '#38BDF8', fontFamily: FONTS.urbanistBold }]}>
+                  {formatTimeForDisplay(phases.morningPeakFocus.start)} – {formatTimeForDisplay(phases.morningPeakFocus.end)}
                 </Text>
               </View>
 
               <View style={[styles.habitItem, { backgroundColor: theme.secondarySurface }]}>
                 <Text style={[styles.habitLabel, { color: theme.secondaryText }]}>Afternoon Slump</Text>
-                <Text style={[styles.habitValue, { color: '#F59E0B', fontFamily: FONTS.dotoBold }]}>
-                  {phases.postprandialDip.start} – {phases.postprandialDip.end}
+                <Text style={[styles.habitValue, TABULAR_NUMS_STYLE, { color: '#F59E0B', fontFamily: FONTS.urbanistBold }]}>
+                  {formatTimeForDisplay(phases.postprandialDip.start)} – {formatTimeForDisplay(phases.postprandialDip.end)}
                 </Text>
               </View>
 
               <View style={[styles.habitItem, { backgroundColor: theme.secondarySurface }]}>
                 <Text style={[styles.habitLabel, { color: theme.secondaryText }]}>Second Wind</Text>
-                <Text style={[styles.habitValue, { color: theme.text, fontFamily: FONTS.dotoBold }]}>
-                  {phases.afternoonPeak.start} – {phases.afternoonPeak.end}
+                <Text style={[styles.habitValue, TABULAR_NUMS_STYLE, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
+                  {formatTimeForDisplay(phases.afternoonPeak.start)} – {formatTimeForDisplay(phases.afternoonPeak.end)}
                 </Text>
               </View>
 
               <View style={[styles.habitItem, { backgroundColor: theme.secondarySurface }]}>
                 <Text style={[styles.habitLabel, { color: theme.secondaryText }]}>Caffeine Cutoff</Text>
-                <Text style={[styles.habitValue, { color: '#EF4444', fontFamily: FONTS.dotoBold }]}>
-                  {(activeRoutineAtom?.caffeineCutoff || '14:00').slice(0, 5)}
+                <Text style={[styles.habitValue, TABULAR_NUMS_STYLE, { color: '#EF4444', fontFamily: FONTS.urbanistBold }]}>
+                  {formatTimeForDisplay((activeRoutineAtom?.caffeineCutoff || '14:00').slice(0, 5))}
                 </Text>
               </View>
             </View>

@@ -9,32 +9,25 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { SafeAreaProvider, useSafeInsets } from '../common/SafeArea';
+import { TimeField } from '../common/TimeField';
 import { useTheme } from '../../theme/useTheme';
-import { FONTS } from '../../theme/typography';
+import { FONTS, TABULAR_NUMS_STYLE } from '../../theme/typography';
 import { useEnergyStore } from '../../store/useEnergyStore';
 import { Chronotype, RoutineModel } from '../../types/energy';
 import { calculateCircadianPhases } from '../../engine/circadianEngine';
 import { decimalHourToTime, timeToDecimalHour } from '../../utils/timezone';
 import { computeSleepDurationHours } from '../../utils/routinePersistence';
+import {
+  formatTimeForDisplay,
+  validateOvernightWindow,
+  validateWakeAndBedtime,
+} from '../../utils/timePickerUtils';
 
 interface RhythmSetupModalProps {
   visible: boolean;
   onClose: () => void;
   onSaved?: (routine: RoutineModel) => void;
 }
-
-const WAKE_TIMES = ['05:30', '06:00', '06:30', '07:00', '07:30', '08:00', '08:30', '09:00'];
-const SLEEP_TIMES = ['21:00', '21:30', '22:00', '22:30', '23:00', '23:30', '00:00', '00:30'];
-const SLUMP_WINDOWS = [
-  { label: '13:00 – 15:00', start: '13:00', end: '15:00' },
-  { label: '13:30 – 15:30', start: '13:30', end: '15:30' },
-  { label: '14:00 – 16:00', start: '14:00', end: '16:00' },
-];
-const SECOND_WINDS = [
-  { label: '16:30 – 18:00', start: '16:30', end: '18:00' },
-  { label: '17:00 – 18:30', start: '17:00', end: '18:30' },
-  { label: '18:00 – 19:30', start: '18:00', end: '19:30' },
-];
 
 export const RhythmSetupModal: React.FC<RhythmSetupModalProps> = ({
   visible,
@@ -58,14 +51,27 @@ const RhythmSetupModalContent: React.FC<{
   const insets = useSafeInsets();
   const { activeRoutineAtom, setActiveRoutine } = useEnergyStore();
 
+  const initialPhases = calculateCircadianPhases(activeRoutineAtom);
   const [wakeTime, setWakeTime] = useState((activeRoutineAtom?.wakeTime || '06:30').slice(0, 5));
   const [sleepTime, setSleepTime] = useState((activeRoutineAtom?.sleepTime || '22:30').slice(0, 5));
   const [chronotype, setChronotype] = useState<Chronotype>(activeRoutineAtom?.chronotype || 'MODERATE');
-  const [slumpWindow, setSlumpWindow] = useState(
-    `${(activeRoutineAtom?.slumpStart || '13:00').slice(0, 5)} – ${(activeRoutineAtom?.slumpEnd || '15:00').slice(0, 5)}`
+  const [peakStart, setPeakStart] = useState(
+    (activeRoutineAtom?.peakStart || initialPhases.morningPeakFocus.start).slice(0, 5)
   );
-  const [secondWind, setSecondWind] = useState(
-    `${(activeRoutineAtom?.secondWindStart || '16:30').slice(0, 5)} – ${(activeRoutineAtom?.secondWindEnd || '18:00').slice(0, 5)}`
+  const [peakEnd, setPeakEnd] = useState(
+    (activeRoutineAtom?.peakEnd || initialPhases.morningPeakFocus.end).slice(0, 5)
+  );
+  const [slumpStart, setSlumpStart] = useState(
+    (activeRoutineAtom?.slumpStart || initialPhases.postprandialDip.start).slice(0, 5)
+  );
+  const [slumpEnd, setSlumpEnd] = useState(
+    (activeRoutineAtom?.slumpEnd || initialPhases.postprandialDip.end).slice(0, 5)
+  );
+  const [secondWindStart, setSecondWindStart] = useState(
+    (activeRoutineAtom?.secondWindStart || initialPhases.afternoonPeak.start).slice(0, 5)
+  );
+  const [secondWindEnd, setSecondWindEnd] = useState(
+    (activeRoutineAtom?.secondWindEnd || initialPhases.afternoonPeak.end).slice(0, 5)
   );
   const [caffeineCutoff, setCaffeineCutoff] = useState(
     (activeRoutineAtom?.caffeineCutoff || '14:00').slice(0, 5)
@@ -73,55 +79,73 @@ const RhythmSetupModalContent: React.FC<{
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
+  const sleepValidation = validateWakeAndBedtime(wakeTime, sleepTime);
+  const peakValidation = validateOvernightWindow(peakStart, peakEnd);
+  const slumpValidation = validateOvernightWindow(slumpStart, slumpEnd);
+  const secondWindValidation = validateOvernightWindow(secondWindStart, secondWindEnd);
+
+  const syncDerivedDefaults = (nextWake: string, nextSleep: string, nextChrono: Chronotype) => {
+    const derived = calculateCircadianPhases({
+      id: activeRoutineAtom?.id || 'routine-preview',
+      wakeTime: nextWake,
+      sleepTime: nextSleep,
+      chronotype: nextChrono,
+    });
+    setPeakStart(derived.morningPeakFocus.start);
+    setPeakEnd(derived.morningPeakFocus.end);
+    setSlumpStart(derived.postprandialDip.start);
+    setSlumpEnd(derived.postprandialDip.end);
+    setSecondWindStart(derived.afternoonPeak.start);
+    setSecondWindEnd(derived.afternoonPeak.end);
+  };
+
   const chronotypes: { key: Chronotype; icon: string; title: string; desc: string; peak: string }[] = [
     {
       key: 'EARLY_BIRD',
       icon: '🌅',
       title: 'Morning Lark',
       desc: 'Wake up naturally early; peak mental focus happens 2–4 hours after sunrise.',
-      peak: '08:30 – 11:00',
+      peak: `${formatTimeForDisplay('08:30')} – ${formatTimeForDisplay('11:00')}`,
     },
     {
       key: 'MODERATE',
       icon: '☀️',
       title: 'Intermediate',
       desc: 'Standard balanced diurnal cycle; peak mental focus mid-morning into midday.',
-      peak: '09:00 – 12:00',
+      peak: `${formatTimeForDisplay('09:00')} – ${formatTimeForDisplay('12:00')}`,
     },
     {
       key: 'NIGHT_OWL',
       icon: '🌙',
       title: 'Night Owl',
       desc: 'Later rise & sleep times; second wind and primary focus surge in afternoon/evening.',
-      peak: '13:00 – 17:00',
+      peak: `${formatTimeForDisplay('13:00')} – ${formatTimeForDisplay('17:00')}`,
     },
   ];
 
   const handleSave = async () => {
+    if (!sleepValidation.valid) {
+      setSaveError(sleepValidation.error || 'Check your wake time and bedtime.');
+      return;
+    }
+    if (!peakValidation.valid) {
+      setSaveError(`Peak focus window: ${peakValidation.error}`);
+      return;
+    }
+    if (!slumpValidation.valid) {
+      setSaveError(`Energy slump window: ${slumpValidation.error}`);
+      return;
+    }
+    if (!secondWindValidation.valid) {
+      setSaveError(`Second wind window: ${secondWindValidation.error}`);
+      return;
+    }
+
     setIsSaving(true);
 
     const sleepH = timeToDecimalHour(sleepTime);
     const targetSleep = computeSleepDurationHours(wakeTime, sleepTime);
-
     const windDownStr = decimalHourToTime(sleepH - 1.0);
-
-    const slumpParts = slumpWindow.split('–').map((s) => s.trim());
-    const slumpStart = slumpParts[0] || '13:00';
-    const slumpEnd = slumpParts[1] || '15:00';
-
-    const secondWindParts = secondWind.split('–').map((s) => s.trim());
-    const secondWindStart = secondWindParts[0] || '16:30';
-    const secondWindEnd = secondWindParts[1] || '18:00';
-
-    // Derive primary focus peak cleanly from unified circadianEngine without overwriting selected slump/secondWind
-    const derivedPhases = calculateCircadianPhases({
-      id: activeRoutineAtom?.id || 'routine-preview',
-      wakeTime,
-      sleepTime,
-      chronotype,
-    });
-    const peakStart = derivedPhases.morningPeakFocus.start;
-    const peakEnd = derivedPhases.morningPeakFocus.end;
 
     const newRoutine: RoutineModel = {
       ...activeRoutineAtom,
@@ -205,48 +229,39 @@ const RhythmSetupModalContent: React.FC<{
 
             <View style={styles.questionSection}>
               <Text style={[styles.questionLabel, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
-                1. What time do you usually wake up?
+                1. Wake time & bedtime
               </Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipsRow}>
-                {WAKE_TIMES.map((time) => {
-                  const isSelected = wakeTime === time;
-                  return (
-                    <TouchableOpacity
-                      key={time}
-                      style={[
-                        styles.timeChip,
-                        {
-                          backgroundColor: isSelected
-                            ? theme.primaryOlive
-                            : isDark
-                              ? 'rgba(255,255,255,0.06)'
-                              : '#EBE7DE',
-                          borderColor: isSelected ? theme.primaryOlive : theme.border,
-                        },
-                      ]}
-                      onPress={() => setWakeTime(time)}
-                      activeOpacity={0.8}
-                    >
-                      <Text
-                        style={[
-                          styles.timeChipText,
-                          {
-                            color: isSelected ? '#0D130C' : theme.text,
-                            fontFamily: isSelected ? FONTS.dotoBold : FONTS.urbanistMedium,
-                          },
-                        ]}
-                      >
-                        {time}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </ScrollView>
+              <View style={{ gap: 10 }}>
+                <TimeField
+                  label="Wake time"
+                  value={wakeTime}
+                  onChange={(val) => {
+                    setWakeTime(val);
+                    syncDerivedDefaults(val, sleepTime, chronotype);
+                    if (saveError) setSaveError(null);
+                  }}
+                />
+                <TimeField
+                  label="Bedtime"
+                  value={sleepTime}
+                  onChange={(val) => {
+                    setSleepTime(val);
+                    syncDerivedDefaults(wakeTime, val, chronotype);
+                    if (saveError) setSaveError(null);
+                  }}
+                  hint={
+                    sleepValidation.valid
+                      ? `${sleepValidation.sleepHours}h sleep${sleepValidation.crossesMidnight ? ' · past midnight' : ''}`
+                      : undefined
+                  }
+                  error={sleepValidation.valid ? null : sleepValidation.error}
+                />
+              </View>
             </View>
 
             <View style={styles.questionSection}>
               <Text style={[styles.questionLabel, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
-                2. What is your natural Chronotype?
+                2. What is your natural rhythm type?
               </Text>
 
               {chronotypes.map((item) => {
@@ -268,7 +283,10 @@ const RhythmSetupModalContent: React.FC<{
                         borderWidth: isSelected ? 1.8 : 1,
                       },
                     ]}
-                    onPress={() => setChronotype(item.key)}
+                    onPress={() => {
+                      setChronotype(item.key);
+                      syncDerivedDefaults(wakeTime, sleepTime, item.key);
+                    }}
                     activeOpacity={0.8}
                   >
                     <View style={styles.chronotypeHeader}>
@@ -277,7 +295,7 @@ const RhythmSetupModalContent: React.FC<{
                         {item.title}
                       </Text>
                       <View style={[styles.peakBadge, { backgroundColor: isDark ? 'rgba(0,0,0,0.4)' : '#E0DCD3' }]}>
-                        <Text style={[styles.peakBadgeText, { color: theme.indicators.peak, fontFamily: FONTS.dotoBold }]}>
+                        <Text style={[styles.peakBadgeText, TABULAR_NUMS_STYLE, { color: theme.indicators.peak, fontFamily: FONTS.urbanistBold }]}>
                           {item.peak}
                         </Text>
                       </View>
@@ -292,165 +310,123 @@ const RhythmSetupModalContent: React.FC<{
 
             <View style={styles.questionSection}>
               <Text style={[styles.questionLabel, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
-                3. What time do you go to sleep?
+                3. Key daily windows (tap to adjust)
               </Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipsRow}>
-                {SLEEP_TIMES.map((time) => {
-                  const isSelected = sleepTime === time;
-                  return (
-                    <TouchableOpacity
-                      key={time}
-                      style={[
-                        styles.timeChip,
-                        {
-                          backgroundColor: isSelected
-                            ? theme.primaryOlive
-                            : isDark
-                              ? 'rgba(255,255,255,0.06)'
-                              : '#EBE7DE',
-                          borderColor: isSelected ? theme.primaryOlive : theme.border,
-                        },
-                      ]}
-                      onPress={() => setSleepTime(time)}
-                      activeOpacity={0.8}
-                    >
-                      <Text
-                        style={[
-                          styles.timeChipText,
-                          {
-                            color: isSelected ? '#0D130C' : theme.text,
-                            fontFamily: isSelected ? FONTS.dotoBold : FONTS.urbanistMedium,
-                          },
-                        ]}
-                      >
-                        {time}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </ScrollView>
-            </View>
+              <View style={{ gap: 12 }}>
+                <View>
+                  <Text style={[styles.chronoDesc, { color: theme.secondaryText, marginBottom: 6, fontFamily: FONTS.urbanistSemiBold }]}>
+                    Peak focus
+                  </Text>
+                  <View style={{ flexDirection: 'row', gap: 10 }}>
+                    <View style={{ flex: 1 }}>
+                      <TimeField
+                        compact
+                        label="Start"
+                        value={peakStart}
+                        accentColor={theme.indicators.peak}
+                        onChange={(v) => {
+                          setPeakStart(v);
+                          if (saveError) setSaveError(null);
+                        }}
+                      />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <TimeField
+                        compact
+                        label="End"
+                        value={peakEnd}
+                        accentColor={theme.indicators.peak}
+                        onChange={(v) => {
+                          setPeakEnd(v);
+                          if (saveError) setSaveError(null);
+                        }}
+                      />
+                    </View>
+                  </View>
+                  {!peakValidation.valid && peakValidation.error ? (
+                    <Text style={{ color: '#F87171', fontSize: 12, marginTop: 4 }}>{peakValidation.error}</Text>
+                  ) : null}
+                </View>
 
-            <View style={styles.questionSection}>
-              <Text style={[styles.questionLabel, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
-                4. When do you feel your afternoon energy dip?
-              </Text>
-              <View style={styles.optionsWrap}>
-                {SLUMP_WINDOWS.map((item) => {
-                  const isSelected = slumpWindow === item.label;
-                  return (
-                    <TouchableOpacity
-                      key={item.label}
-                      style={[
-                        styles.optionPill,
-                        {
-                          backgroundColor: isSelected
-                            ? theme.indicators.slump
-                            : isDark
-                              ? 'rgba(255,255,255,0.06)'
-                              : '#EBE7DE',
-                          borderColor: isSelected ? theme.indicators.slump : theme.border,
-                        },
-                      ]}
-                      onPress={() => setSlumpWindow(item.label)}
-                      activeOpacity={0.8}
-                    >
-                      <Text
-                        style={[
-                          styles.optionPillText,
-                          {
-                            color: isSelected ? '#1A1100' : theme.text,
-                            fontFamily: isSelected ? FONTS.urbanistBold : FONTS.urbanistMedium,
-                          },
-                        ]}
-                      >
-                        {item.label}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-            </View>
+                <View>
+                  <Text style={[styles.chronoDesc, { color: theme.secondaryText, marginBottom: 6, fontFamily: FONTS.urbanistSemiBold }]}>
+                    Afternoon energy dip
+                  </Text>
+                  <View style={{ flexDirection: 'row', gap: 10 }}>
+                    <View style={{ flex: 1 }}>
+                      <TimeField
+                        compact
+                        label="Start"
+                        value={slumpStart}
+                        accentColor={theme.indicators.slump}
+                        onChange={(v) => {
+                          setSlumpStart(v);
+                          if (saveError) setSaveError(null);
+                        }}
+                      />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <TimeField
+                        compact
+                        label="End"
+                        value={slumpEnd}
+                        accentColor={theme.indicators.slump}
+                        onChange={(v) => {
+                          setSlumpEnd(v);
+                          if (saveError) setSaveError(null);
+                        }}
+                      />
+                    </View>
+                  </View>
+                  {!slumpValidation.valid && slumpValidation.error ? (
+                    <Text style={{ color: '#F87171', fontSize: 12, marginTop: 4 }}>{slumpValidation.error}</Text>
+                  ) : null}
+                </View>
 
-            <View style={styles.questionSection}>
-              <Text style={[styles.questionLabel, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
-                5. Evening second wind window
-              </Text>
-              <View style={styles.optionsWrap}>
-                {SECOND_WINDS.map((item) => {
-                  const isSelected = secondWind === item.label;
-                  return (
-                    <TouchableOpacity
-                      key={item.label}
-                      style={[
-                        styles.optionPill,
-                        {
-                          backgroundColor: isSelected
-                            ? theme.indicators.peak
-                            : isDark
-                              ? 'rgba(255,255,255,0.06)'
-                              : '#EBE7DE',
-                          borderColor: isSelected ? theme.indicators.peak : theme.border,
-                        },
-                      ]}
-                      onPress={() => setSecondWind(item.label)}
-                      activeOpacity={0.8}
-                    >
-                      <Text
-                        style={[
-                          styles.optionPillText,
-                          {
-                            color: isSelected ? '#0B2B26' : theme.text,
-                            fontFamily: isSelected ? FONTS.urbanistBold : FONTS.urbanistMedium,
-                          },
-                        ]}
-                      >
-                        {item.label}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-            </View>
+                <View>
+                  <Text style={[styles.chronoDesc, { color: theme.secondaryText, marginBottom: 6, fontFamily: FONTS.urbanistSemiBold }]}>
+                    Evening second boost
+                  </Text>
+                  <View style={{ flexDirection: 'row', gap: 10 }}>
+                    <View style={{ flex: 1 }}>
+                      <TimeField
+                        compact
+                        label="Start"
+                        value={secondWindStart}
+                        accentColor="#34D399"
+                        onChange={(v) => {
+                          setSecondWindStart(v);
+                          if (saveError) setSaveError(null);
+                        }}
+                      />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <TimeField
+                        compact
+                        label="End"
+                        value={secondWindEnd}
+                        accentColor="#34D399"
+                        onChange={(v) => {
+                          setSecondWindEnd(v);
+                          if (saveError) setSaveError(null);
+                        }}
+                      />
+                    </View>
+                  </View>
+                  {!secondWindValidation.valid && secondWindValidation.error ? (
+                    <Text style={{ color: '#F87171', fontSize: 12, marginTop: 4 }}>{secondWindValidation.error}</Text>
+                  ) : null}
+                </View>
 
-            <View style={styles.questionSection}>
-              <Text style={[styles.questionLabel, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
-                6. Daily Caffeine Cutoff (Protects tonight&apos;s deep sleep)
-              </Text>
-              <View style={styles.optionsWrap}>
-                {['13:00', '13:30', '14:00', '14:30', '15:00'].map((time) => {
-                  const isSelected = caffeineCutoff === time;
-                  return (
-                    <TouchableOpacity
-                      key={time}
-                      style={[
-                        styles.timeChip,
-                        {
-                          backgroundColor: isSelected
-                            ? theme.indicators.caffeineCutoff
-                            : isDark
-                              ? 'rgba(255,255,255,0.06)'
-                              : '#EBE7DE',
-                          borderColor: isSelected ? theme.indicators.caffeineCutoff : theme.border,
-                        },
-                      ]}
-                      onPress={() => setCaffeineCutoff(time)}
-                      activeOpacity={0.8}
-                    >
-                      <Text
-                        style={[
-                          styles.timeChipText,
-                          {
-                            color: isSelected ? '#FFF' : theme.text,
-                            fontFamily: isSelected ? FONTS.dotoBold : FONTS.urbanistMedium,
-                          },
-                        ]}
-                      >
-                        {time}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
+                <TimeField
+                  label="Caffeine cutoff"
+                  value={caffeineCutoff}
+                  accentColor={theme.indicators.caffeineCutoff}
+                  onChange={(v) => {
+                    setCaffeineCutoff(v);
+                    if (saveError) setSaveError(null);
+                  }}
+                />
               </View>
             </View>
           </ScrollView>

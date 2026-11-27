@@ -68,7 +68,8 @@
         }
       ],
       "react-native-health-connect",
-      "./plugins/withGradleMemoryConfig"
+      "./plugins/withGradleMemoryConfig",
+      "@react-native-community/datetimepicker"
     ],
     "extra": {
       "eas": {

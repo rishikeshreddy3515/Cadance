@@ -10,7 +10,7 @@ import {
 } from 'react-native';
 import { SafeAreaView, useTabBarBottomPadding } from '../components/common/SafeArea';
 import { useTheme } from '../theme/useTheme';
-import { FONTS } from '../theme/typography';
+import { FONTS, TABULAR_NUMS_STYLE } from '../theme/typography';
 import { DotMatrixBackground } from '../components/common/DotMatrixBackground';
 import { CircadianWave } from '../components/energy/CircadianWave';
 import { RhythmSetupModal } from '../components/energy/RhythmSetupModal';
@@ -225,7 +225,7 @@ export const CircadianRhythmScreen: React.FC<CircadianRhythmScreenProps> = ({
                 <Text style={[styles.boundaryLabel, { color: theme.secondaryText, fontFamily: FONTS.urbanistMedium }]}>
                   Wake{' '}
                 </Text>
-                <Text style={[styles.boundaryTime, { color: theme.text, fontFamily: FONTS.dotoBold }]}>
+                <Text style={[styles.boundaryTime, TABULAR_NUMS_STYLE, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
                   {wakeTime}
                 </Text>
               </TouchableOpacity>
@@ -241,7 +241,7 @@ export const CircadianRhythmScreen: React.FC<CircadianRhythmScreenProps> = ({
                 <Text style={[styles.boundaryLabel, { color: theme.secondaryText, fontFamily: FONTS.urbanistMedium }]}>
                   Wind-down{' '}
                 </Text>
-                <Text style={[styles.boundaryTime, { color: theme.text, fontFamily: FONTS.dotoBold }]}>
+                <Text style={[styles.boundaryTime, TABULAR_NUMS_STYLE, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
                   {windDownTime}
                 </Text>
               </TouchableOpacity>
@@ -291,7 +291,7 @@ export const CircadianRhythmScreen: React.FC<CircadianRhythmScreenProps> = ({
                     </Text>
                   </View>
 
-                  <Text style={[styles.windowTimeText, { color: theme.text, fontFamily: FONTS.dotoSemiBold }]}>
+                  <Text style={[styles.windowTimeText, TABULAR_NUMS_STYLE, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
                     {item.timeRange}
                   </Text>
                 </View>
