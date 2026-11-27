@@ -1,14 +1,24 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
+  ActivityIndicator,
+  Platform,
+  ScrollView,
+  StatusBar,
   StyleSheet,
-  View,
   Text,
   TouchableOpacity,
-  StatusBar,
-  ScrollView,
-  Platform,
-  ActivityIndicator,
+  View,
 } from 'react-native';
+import {
+  Bell,
+  CalendarDays,
+  Link2,
+  Moon,
+  RefreshCw,
+  SlidersHorizontal,
+  Sun,
+  User,
+} from 'lucide-react-native';
 import { SafeAreaView, useTabBarBottomPadding } from '../components/common/SafeArea';
 import { TimeField } from '../components/common/TimeField';
 import { useTheme } from '../theme/useTheme';
@@ -24,10 +34,15 @@ import { syncService, IntegrationStatusSummary } from '../services/syncService';
 import { calculateCircadianPhases } from '../engine/circadianEngine';
 import { decimalHourToTime, getDeviceTimezone, timeToDecimalHour } from '../utils/timezone';
 import { computeSleepDurationHours } from '../utils/routinePersistence';
-import { formatTimeForDisplay } from '../utils/timePickerUtils';
+import {
+  validateOvernightWindow,
+  validateWakeAndBedtime,
+} from '../utils/timePickerUtils';
+import type { RoutineModel } from '../types/energy';
 
 interface ProfileScreenProps {
   onNavigateTab?: (tab: NavTab) => void;
+  onAddTask?: () => void;
   onLongPressAi?: () => void;
   onOpenAuth?: () => void;
   onOpenConnect?: () => void;
@@ -36,6 +51,7 @@ interface ProfileScreenProps {
 
 export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   onNavigateTab,
+  onAddTask,
   onLongPressAi,
   onOpenAuth,
   onOpenConnect,
@@ -44,32 +60,110 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   const { theme, isDark, toggleTheme } = useTheme();
   const bottomPad = useTabBarBottomPadding();
   const { user, profile, signOut } = useAuthStore();
-  const { activeRoutineAtom, setActiveRoutine } = useEnergyStore();
+  const { activeRoutineAtom, dailyBiometrics, setActiveRoutine } = useEnergyStore();
 
   const [showRhythmModal, setShowRhythmModal] = useState(false);
   const [showTimetableModal, setShowTimetableModal] = useState(false);
   const [showNotificationModal, setShowNotificationModal] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
+  const [rhythmError, setRhythmError] = useState<string | null>(null);
   const [statusSummary, setStatusSummary] = useState<IntegrationStatusSummary | null>(null);
 
   useEffect(() => {
-    syncService.getIntegrationStatus().then(setStatusSummary).catch(() => { });
+    syncService.getIntegrationStatus().then(setStatusSummary).catch(() => {});
   }, [user, profile]);
 
   const isGuest = profile?.isGuest ?? (user?.user_metadata?.isGuest ?? true);
   const userEmail = isGuest
-    ? 'Guest Explorer (Local Only)'
-    : user?.email || profile?.email || 'Signed In User';
+    ? 'Local guest account'
+    : user?.email || profile?.email || 'Signed in account';
   const timeZone = getDeviceTimezone();
   const phases = calculateCircadianPhases(activeRoutineAtom);
 
+  const wakeTime = (activeRoutineAtom?.wakeTime || '06:30').slice(0, 5);
+  const sleepTime = (activeRoutineAtom?.sleepTime || '22:30').slice(0, 5);
+  const peakStart = (activeRoutineAtom?.peakStart || phases.morningPeakFocus.start).slice(0, 5);
+  const peakEnd = (activeRoutineAtom?.peakEnd || phases.morningPeakFocus.end).slice(0, 5);
+  const slumpStart = (activeRoutineAtom?.slumpStart || phases.postprandialDip.start).slice(0, 5);
+  const slumpEnd = (activeRoutineAtom?.slumpEnd || phases.postprandialDip.end).slice(0, 5);
+  const secondWindStart = (activeRoutineAtom?.secondWindStart || phases.afternoonPeak.start).slice(0, 5);
+  const secondWindEnd = (activeRoutineAtom?.secondWindEnd || phases.afternoonPeak.end).slice(0, 5);
+  const caffeineCutoff = (activeRoutineAtom?.caffeineCutoff || '14:00').slice(0, 5);
+  const windDownTime = (activeRoutineAtom?.windDownTime || phases.melatoninOnset.start).slice(0, 5);
+
   const chronotypeLabel =
     activeRoutineAtom?.chronotype === 'EARLY_BIRD'
-      ? '🌅 Morning Lark'
+      ? 'Morning type'
       : activeRoutineAtom?.chronotype === 'NIGHT_OWL'
-        ? '🌙 Night Owl'
-        : '☀️ Intermediate (Third Bird)';
+        ? 'Night type'
+        : 'Balanced type';
+
+  const saveRoutinePatch = (patch: Partial<RoutineModel>) => {
+    const nextWake = patch.wakeTime || wakeTime;
+    const nextSleep = patch.sleepTime || sleepTime;
+    const sleepCheck = validateWakeAndBedtime(nextWake, nextSleep);
+    if (!sleepCheck.valid) {
+      setRhythmError(sleepCheck.error || 'Check wake time and bedtime.');
+      return;
+    }
+
+    const nextPeakStart = patch.peakStart || peakStart;
+    const nextPeakEnd = patch.peakEnd || peakEnd;
+    if (!validateOvernightWindow(nextPeakStart, nextPeakEnd).valid) {
+      setRhythmError('Best focus start and end times cannot be identical.');
+      return;
+    }
+
+    const nextSlumpStart = patch.slumpStart || slumpStart;
+    const nextSlumpEnd = patch.slumpEnd || slumpEnd;
+    if (!validateOvernightWindow(nextSlumpStart, nextSlumpEnd).valid) {
+      setRhythmError('Low-energy start and end times cannot be identical.');
+      return;
+    }
+
+    const nextSecondStart = patch.secondWindStart || secondWindStart;
+    const nextSecondEnd = patch.secondWindEnd || secondWindEnd;
+    if (!validateOvernightWindow(nextSecondStart, nextSecondEnd).valid) {
+      setRhythmError('Second boost start and end times cannot be identical.');
+      return;
+    }
+
+    setRhythmError(null);
+    const nextWindDown =
+      patch.windDownTime ||
+      (patch.sleepTime ? decimalHourToTime(timeToDecimalHour(nextSleep) - 1.0) : windDownTime);
+    const nowIso = new Date().toISOString();
+
+    void setActiveRoutine({
+      ...activeRoutineAtom,
+      ...patch,
+      wakeTime: nextWake,
+      wake_time: `${nextWake}:00`,
+      sleepTime: nextSleep,
+      sleep_time: `${nextSleep}:00`,
+      windDownTime: nextWindDown,
+      wind_down_time: `${nextWindDown}:00`,
+      peakStart: nextPeakStart,
+      peak_start: `${nextPeakStart}:00`,
+      peakEnd: nextPeakEnd,
+      peak_end: `${nextPeakEnd}:00`,
+      slumpStart: nextSlumpStart,
+      slump_start: `${nextSlumpStart}:00`,
+      slumpEnd: nextSlumpEnd,
+      slump_end: `${nextSlumpEnd}:00`,
+      secondWindStart: nextSecondStart,
+      second_wind_start: `${nextSecondStart}:00`,
+      secondWindEnd: nextSecondEnd,
+      second_wind_end: `${nextSecondEnd}:00`,
+      caffeineCutoff: patch.caffeineCutoff || caffeineCutoff,
+      caffeine_cutoff: `${patch.caffeineCutoff || caffeineCutoff}:00`,
+      targetSleepHours: computeSleepDurationHours(nextWake, nextSleep),
+      isDefault: false,
+      updatedAt: nowIso,
+      updated_at: nowIso,
+    });
+  };
 
   const handleSyncAll = async () => {
     setIsSyncing(true);
@@ -96,6 +190,20 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
     }
   };
 
+  const hasHealthData = dailyBiometrics?.source === 'measured';
+  const sleepMetric =
+    hasHealthData && typeof dailyBiometrics?.sleepHours === 'number'
+      ? `${dailyBiometrics.sleepHours.toFixed(1)}h`
+      : '—';
+  const hrvMetric =
+    hasHealthData && typeof dailyBiometrics?.hrvMs === 'number'
+      ? `${Math.round(dailyBiometrics.hrvMs)} ms`
+      : '—';
+  const hrMetric =
+    hasHealthData && typeof dailyBiometrics?.restingHrBpm === 'number'
+      ? `${Math.round(dailyBiometrics.restingHrBpm)} bpm`
+      : '—';
+
   return (
     <View style={[styles.container, { backgroundColor: theme.background }]}>
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
@@ -104,20 +212,21 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
       <SafeAreaView style={styles.safeArea}>
         <View style={styles.topHeaderRow}>
           <Text style={[styles.screenHeading, { color: theme.text, fontFamily: FONTS.urbanistLight }]}>
-            Profile
+            Me
           </Text>
 
           <TouchableOpacity
             accessibilityRole="button"
             accessibilityLabel={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
-            style={[
-              styles.iconBtn,
-              { backgroundColor: theme.primarySurface, borderColor: theme.border },
-            ]}
+            style={[styles.iconBtn, { backgroundColor: theme.primarySurface, borderColor: theme.border }]}
             onPress={toggleTheme}
             activeOpacity={0.8}
           >
-            <Text style={{ fontSize: 16 }}>{isDark ? '🌙' : '☀️'}</Text>
+            {isDark ? (
+              <Moon size={18} color={theme.text} strokeWidth={2} />
+            ) : (
+              <Sun size={18} color={theme.text} strokeWidth={2} />
+            )}
           </TouchableOpacity>
         </View>
 
@@ -126,11 +235,10 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
           contentContainerStyle={[styles.scrollContent, { paddingBottom: bottomPad }]}
           showsVerticalScrollIndicator={false}
         >
-          {/* User Account Card */}
           <View style={[styles.card, { backgroundColor: theme.primarySurface, borderColor: theme.border }]}>
             <View style={styles.userHeaderRow}>
-              <View style={[styles.avatarCircle, { backgroundColor: theme.primaryOlive }]}>
-                <Text style={styles.avatarText}>{userEmail.charAt(0).toUpperCase()}</Text>
+              <View style={[styles.accountIconBox, { backgroundColor: theme.primaryOlive }]}>
+                <User size={22} color="#0A0B0D" strokeWidth={2.2} />
               </View>
 
               <View style={styles.userInfoCol}>
@@ -138,9 +246,9 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                   {userEmail}
                 </Text>
                 <View style={styles.badgeRow}>
-                  <View style={[styles.userBadge, { backgroundColor: isGuest ? '#334155' : '#14382B' }]}>
-                    <Text style={[styles.userBadgeText, { color: isGuest ? '#94A3B8' : '#38E1B0' }]}>
-                      {isGuest ? 'LOCAL GUEST MODE' : 'CLOUD SYNCED'}
+                  <View style={[styles.userBadge, { backgroundColor: theme.secondarySurface }]}>
+                    <Text style={[styles.userBadgeText, { color: theme.secondaryText }]}>
+                      {isGuest ? 'LOCAL ONLY' : 'CLOUD SYNCED'} · {timeZone}
                     </Text>
                   </View>
                 </View>
@@ -149,172 +257,204 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
 
             {isGuest ? (
               <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel="Sign in or create account"
                 style={[styles.primaryActionBtn, { backgroundColor: theme.primaryOlive }]}
                 onPress={onOpenAuth}
                 activeOpacity={0.85}
               >
                 <Text style={[styles.primaryActionBtnText, { fontFamily: FONTS.urbanistBold }]}>
-                  Sign In or Create Account
+                  Sign in or create account
                 </Text>
               </TouchableOpacity>
             ) : (
               <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel="Sign out"
                 style={[styles.signOutBtn, { borderColor: theme.border }]}
                 onPress={signOut}
                 activeOpacity={0.8}
               >
                 <Text style={[styles.signOutBtnText, { color: '#F87171', fontFamily: FONTS.urbanistSemiBold }]}>
-                  Sign Out
+                  Sign out
                 </Text>
               </TouchableOpacity>
             )}
           </View>
 
-          {/* Sleeping Habits & Chronotype Card */}
           <View style={[styles.card, { backgroundColor: theme.primarySurface, borderColor: theme.border }]}>
             <View style={styles.cardTitleRow}>
               <View>
-                <Text style={[styles.subBadge, { color: theme.primaryOlive, fontFamily: FONTS.urbanistBold }]}>
-                  PERSONAL BIORHYTHM
+                <Text style={[styles.cardTitle, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
+                  My rhythm
                 </Text>
-                <Text style={[styles.cardTitle, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
-                  Sleeping Habits & Routine
-                </Text>
-              </View>
-
-              <TouchableOpacity
-                style={[styles.editPill, { backgroundColor: theme.secondarySurface, borderColor: theme.border }]}
-                onPress={() => setShowRhythmModal(true)}
-                activeOpacity={0.8}
-              >
-                <Text style={[styles.editPillText, { color: theme.primaryOlive, fontFamily: FONTS.urbanistBold }]}>
-                  Edit ⚙️
-                </Text>
-              </TouchableOpacity>
-            </View>
-
-            <View style={{ gap: 10, marginBottom: 12 }}>
-              <TimeField
-                label="Wake time"
-                value={(activeRoutineAtom?.wakeTime || '06:30').slice(0, 5)}
-                onChange={(nextWake) => {
-                  const bed = (activeRoutineAtom?.sleepTime || '22:30').slice(0, 5);
-                  const sleepHours = computeSleepDurationHours(nextWake, bed);
-                  const windDown = decimalHourToTime(timeToDecimalHour(bed) - 1.0);
-                  void setActiveRoutine({
-                    ...activeRoutineAtom,
-                    wakeTime: nextWake,
-                    wake_time: `${nextWake}:00`,
-                    windDownTime: windDown,
-                    wind_down_time: `${windDown}:00`,
-                    targetSleepHours: sleepHours,
-                    isDefault: false,
-                    updatedAt: new Date().toISOString(),
-                    updated_at: new Date().toISOString(),
-                  });
-                }}
-              />
-              <TimeField
-                label="Bedtime"
-                value={(activeRoutineAtom?.sleepTime || '22:30').slice(0, 5)}
-                onChange={(nextBed) => {
-                  const wake = (activeRoutineAtom?.wakeTime || '06:30').slice(0, 5);
-                  const sleepHours = computeSleepDurationHours(wake, nextBed);
-                  const windDown = decimalHourToTime(timeToDecimalHour(nextBed) - 1.0);
-                  void setActiveRoutine({
-                    ...activeRoutineAtom,
-                    sleepTime: nextBed,
-                    sleep_time: `${nextBed}:00`,
-                    windDownTime: windDown,
-                    wind_down_time: `${windDown}:00`,
-                    targetSleepHours: sleepHours,
-                    isDefault: false,
-                    updatedAt: new Date().toISOString(),
-                    updated_at: new Date().toISOString(),
-                  });
-                }}
-              />
-            </View>
-
-            <View style={styles.habitsGrid}>
-              <View style={[styles.habitItem, { backgroundColor: theme.secondarySurface }]}>
-                <Text style={[styles.habitLabel, { color: theme.secondaryText }]}>Chronotype</Text>
-                <Text style={[styles.habitValue, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
+                <Text style={[styles.rhythmMeta, { color: theme.secondaryText, fontFamily: FONTS.urbanistRegular }]}>
                   {chronotypeLabel}
                 </Text>
               </View>
 
-              <View style={[styles.habitItem, { backgroundColor: theme.secondarySurface }]}>
-                <Text style={[styles.habitLabel, { color: theme.secondaryText }]}>Timezone</Text>
-                <Text style={[styles.habitValue, { color: theme.text, fontFamily: FONTS.urbanistMedium }]}>
-                  {timeZone}
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel="Customize energy profile"
+                style={[styles.editPill, { backgroundColor: theme.secondarySurface, borderColor: theme.border }]}
+                onPress={() => setShowRhythmModal(true)}
+                activeOpacity={0.8}
+              >
+                <SlidersHorizontal size={14} color={theme.primaryOlive} strokeWidth={2.2} />
+                <Text style={[styles.editPillText, { color: theme.primaryOlive, fontFamily: FONTS.urbanistBold }]}>
+                  Customize
                 </Text>
-              </View>
-
-              <View style={[styles.habitItem, { backgroundColor: theme.secondarySurface }]}>
-                <Text style={[styles.habitLabel, { color: theme.secondaryText }]}>Peak Focus</Text>
-                <Text style={[styles.habitValue, TABULAR_NUMS_STYLE, { color: '#38BDF8', fontFamily: FONTS.urbanistBold }]}>
-                  {formatTimeForDisplay(phases.morningPeakFocus.start)} – {formatTimeForDisplay(phases.morningPeakFocus.end)}
-                </Text>
-              </View>
-
-              <View style={[styles.habitItem, { backgroundColor: theme.secondarySurface }]}>
-                <Text style={[styles.habitLabel, { color: theme.secondaryText }]}>Afternoon Slump</Text>
-                <Text style={[styles.habitValue, TABULAR_NUMS_STYLE, { color: '#F59E0B', fontFamily: FONTS.urbanistBold }]}>
-                  {formatTimeForDisplay(phases.postprandialDip.start)} – {formatTimeForDisplay(phases.postprandialDip.end)}
-                </Text>
-              </View>
-
-              <View style={[styles.habitItem, { backgroundColor: theme.secondarySurface }]}>
-                <Text style={[styles.habitLabel, { color: theme.secondaryText }]}>Second Wind</Text>
-                <Text style={[styles.habitValue, TABULAR_NUMS_STYLE, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
-                  {formatTimeForDisplay(phases.afternoonPeak.start)} – {formatTimeForDisplay(phases.afternoonPeak.end)}
-                </Text>
-              </View>
-
-              <View style={[styles.habitItem, { backgroundColor: theme.secondarySurface }]}>
-                <Text style={[styles.habitLabel, { color: theme.secondaryText }]}>Caffeine Cutoff</Text>
-                <Text style={[styles.habitValue, TABULAR_NUMS_STYLE, { color: '#EF4444', fontFamily: FONTS.urbanistBold }]}>
-                  {formatTimeForDisplay((activeRoutineAtom?.caffeineCutoff || '14:00').slice(0, 5))}
-                </Text>
-              </View>
+              </TouchableOpacity>
             </View>
 
-            <TouchableOpacity
-              style={[styles.customizeHabitsBtn, { backgroundColor: theme.primaryOlive }]}
-              onPress={() => setShowRhythmModal(true)}
-              activeOpacity={0.85}
-            >
-              <Text style={[styles.customizeHabitsBtnText, { fontFamily: FONTS.urbanistBold }]}>
-                Update My Sleep & Energy Parameters
+            {rhythmError ? (
+              <Text style={[styles.rhythmErrorText, { fontFamily: FONTS.urbanistMedium }]}>
+                {rhythmError}
               </Text>
-            </TouchableOpacity>
+            ) : null}
+
+            <View style={styles.rhythmList}>
+              <TimeField
+                label="Wake time"
+                value={wakeTime}
+                onChange={(v) => saveRoutinePatch({ wakeTime: v })}
+              />
+              <TimeField
+                label="Bedtime"
+                value={sleepTime}
+                onChange={(v) => saveRoutinePatch({ sleepTime: v })}
+              />
+
+              <Text style={[styles.windowGroupLabel, { color: theme.secondaryText, fontFamily: FONTS.urbanistSemiBold }]}>
+                Best focus time
+              </Text>
+              <View style={styles.pairRow}>
+                <View style={{ flex: 1 }}>
+                  <TimeField
+                    compact
+                    label="Start"
+                    value={peakStart}
+                    accentColor={theme.indicators.peak}
+                    onChange={(v) => saveRoutinePatch({ peakStart: v })}
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <TimeField
+                    compact
+                    label="End"
+                    value={peakEnd}
+                    accentColor={theme.indicators.peak}
+                    onChange={(v) => saveRoutinePatch({ peakEnd: v })}
+                  />
+                </View>
+              </View>
+
+              <Text style={[styles.windowGroupLabel, { color: theme.secondaryText, fontFamily: FONTS.urbanistSemiBold }]}>
+                Low-energy time
+              </Text>
+              <View style={styles.pairRow}>
+                <View style={{ flex: 1 }}>
+                  <TimeField
+                    compact
+                    label="Start"
+                    value={slumpStart}
+                    accentColor={theme.indicators.slump}
+                    onChange={(v) => saveRoutinePatch({ slumpStart: v })}
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <TimeField
+                    compact
+                    label="End"
+                    value={slumpEnd}
+                    accentColor={theme.indicators.slump}
+                    onChange={(v) => saveRoutinePatch({ slumpEnd: v })}
+                  />
+                </View>
+              </View>
+
+              <Text style={[styles.windowGroupLabel, { color: theme.secondaryText, fontFamily: FONTS.urbanistSemiBold }]}>
+                Second boost
+              </Text>
+              <View style={styles.pairRow}>
+                <View style={{ flex: 1 }}>
+                  <TimeField
+                    compact
+                    label="Start"
+                    value={secondWindStart}
+                    onChange={(v) => saveRoutinePatch({ secondWindStart: v })}
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <TimeField
+                    compact
+                    label="End"
+                    value={secondWindEnd}
+                    onChange={(v) => saveRoutinePatch({ secondWindEnd: v })}
+                  />
+                </View>
+              </View>
+
+              <TimeField
+                label="Caffeine cutoff"
+                value={caffeineCutoff}
+                accentColor={theme.indicators.caffeineCutoff}
+                onChange={(v) => saveRoutinePatch({ caffeineCutoff: v })}
+              />
+              <TimeField
+                label="Wind-down"
+                value={windDownTime}
+                onChange={(v) => saveRoutinePatch({ windDownTime: v })}
+              />
+            </View>
           </View>
 
-          {/* Device Integrations Card */}
           <View style={[styles.card, { backgroundColor: theme.primarySurface, borderColor: theme.border }]}>
-            <Text style={[styles.cardTitle, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
-              Device Integrations
+            <Text style={[styles.cardTitle, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
+              Connections
             </Text>
             <Text style={[styles.cardSubtitle, { color: theme.secondaryText, fontFamily: FONTS.urbanistRegular }]}>
-              Health Connect: {statusSummary?.health.available ? 'Supported' : 'Dev build required'} · Calendar:{' '}
+              Health Connect: {statusSummary?.health.available ? 'Ready' : statusSummary?.health.reason || 'Unavailable'} · Calendar:{' '}
               {statusSummary?.gcal.status === 'connected'
                 ? statusSummary.gcal.calendarTitle || 'Connected'
                 : statusSummary?.gcal.status === 'blocked'
                   ? 'Blocked in Settings'
                   : statusSummary?.gcal.status === 'denied'
-                    ? 'Permission Denied'
-                    : 'Not Connected'}
+                    ? 'Permission denied'
+                    : 'Not connected'}
             </Text>
 
-            {syncMessage && (
+            <View style={styles.biometricsStrip}>
+              <View style={[styles.bioTile, { backgroundColor: theme.secondarySurface }]}>
+                <Text style={[styles.bioLabel, { color: theme.secondaryText }]}>Sleep</Text>
+                <Text style={[styles.bioVal, TABULAR_NUMS_STYLE, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
+                  {sleepMetric}
+                </Text>
+              </View>
+              <View style={[styles.bioTile, { backgroundColor: theme.secondarySurface }]}>
+                <Text style={[styles.bioLabel, { color: theme.secondaryText }]}>HRV</Text>
+                <Text style={[styles.bioVal, TABULAR_NUMS_STYLE, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
+                  {hrvMetric}
+                </Text>
+              </View>
+              <View style={[styles.bioTile, { backgroundColor: theme.secondarySurface }]}>
+                <Text style={[styles.bioLabel, { color: theme.secondaryText }]}>Resting HR</Text>
+                <Text style={[styles.bioVal, TABULAR_NUMS_STYLE, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
+                  {hrMetric}
+                </Text>
+              </View>
+            </View>
+
+            {syncMessage ? (
               <View style={[styles.syncFeedbackBox, { backgroundColor: theme.secondarySurface, borderColor: theme.border }]}>
                 <Text style={[styles.syncFeedbackText, { color: theme.text }]}>{syncMessage}</Text>
               </View>
-            )}
+            ) : null}
 
             <View style={styles.integrationBtns}>
               <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel="Sync health and calendar sources"
                 style={[styles.syncBtn, { flex: 1, backgroundColor: theme.secondarySurface, borderColor: theme.border }]}
                 onPress={handleSyncAll}
                 disabled={isSyncing}
@@ -323,68 +463,77 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                 {isSyncing ? (
                   <ActivityIndicator size="small" color={theme.primaryOlive} />
                 ) : (
-                  <Text style={[styles.syncBtnText, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
-                    🔄 Sync Now
-                  </Text>
+                  <>
+                    <RefreshCw size={15} color={theme.text} strokeWidth={2} />
+                    <Text style={[styles.syncBtnText, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
+                      Sync now
+                    </Text>
+                  </>
                 )}
               </TouchableOpacity>
 
-              {onOpenConnect && (
+              {onOpenConnect ? (
                 <TouchableOpacity
+                  accessibilityRole="button"
+                  accessibilityLabel="Manage connections"
                   style={[styles.syncBtn, { flex: 1, backgroundColor: theme.secondarySurface, borderColor: theme.border }]}
                   onPress={onOpenConnect}
                   activeOpacity={0.8}
                 >
+                  <Link2 size={15} color={theme.primaryOlive} strokeWidth={2} />
                   <Text style={[styles.syncBtnText, { color: theme.primaryOlive, fontFamily: FONTS.urbanistSemiBold }]}>
-                    ⚙️ Connections
+                    Connections
                   </Text>
                 </TouchableOpacity>
-              )}
+              ) : null}
             </View>
 
             <TouchableOpacity
-              style={[
-                styles.syncBtn,
-                { marginTop: 10, backgroundColor: theme.secondarySurface, borderColor: theme.border },
-              ]}
+              accessibilityRole="button"
+              accessibilityLabel="Import or manage class timetable"
+              style={[styles.syncBtn, { marginTop: 10, backgroundColor: theme.secondarySurface, borderColor: theme.border }]}
               onPress={() => setShowTimetableModal(true)}
               activeOpacity={0.8}
             >
+              <CalendarDays size={16} color={theme.text} strokeWidth={2} />
               <Text style={[styles.syncBtnText, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
-                📅 Import / Manage Timetable
+                Import timetable
               </Text>
             </TouchableOpacity>
 
             <TouchableOpacity
-              style={[
-                styles.syncBtn,
-                { marginTop: 10, backgroundColor: theme.secondarySurface, borderColor: theme.border },
-              ]}
+              accessibilityRole="button"
+              accessibilityLabel="Notification and quiet hours settings"
+              style={[styles.syncBtn, { marginTop: 10, backgroundColor: theme.secondarySurface, borderColor: theme.border }]}
               onPress={() => setShowNotificationModal(true)}
               activeOpacity={0.8}
             >
+              <Bell size={16} color={theme.text} strokeWidth={2} />
               <Text style={[styles.syncBtnText, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
-                🔔 Notification & Quiet Hours Settings
+                Notifications and quiet hours
               </Text>
             </TouchableOpacity>
-
-            {onResetOnboarding && (
-              <TouchableOpacity
-                style={styles.onboardingResetLink}
-                onPress={onResetOnboarding}
-                activeOpacity={0.7}
-              >
-                <Text style={[styles.onboardingResetText, { color: theme.secondaryText }]}>
-                  Restart Onboarding & Rhythm Setup →
-                </Text>
-              </TouchableOpacity>
-            )}
           </View>
+
+          {onResetOnboarding ? (
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel="Re-run setup flow"
+              style={[styles.resetCard, { borderColor: theme.border }]}
+              onPress={onResetOnboarding}
+              activeOpacity={0.75}
+            >
+              <Text style={[styles.resetText, { color: theme.secondaryText, fontFamily: FONTS.urbanistMedium }]}>
+                Run initial setup again
+              </Text>
+            </TouchableOpacity>
+          ) : null}
         </ScrollView>
 
         <CadenceTabBar
           activeTab="Profile"
-          onSelectTab={onNavigateTab || (() => { })}
+          onSelectTab={onNavigateTab || (() => {})}
+          onPressAdd={onAddTask || (() => {})}
           onLongPressAi={onLongPressAi}
         />
 
@@ -421,9 +570,9 @@ const styles = StyleSheet.create({
   },
   screenHeading: { fontSize: 32 },
   iconBtn: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
@@ -432,7 +581,6 @@ const styles = StyleSheet.create({
   scrollContent: {
     paddingHorizontal: 20,
     paddingTop: 12,
-    paddingBottom: 110,
     gap: 16,
   },
   card: { borderRadius: 22, borderWidth: 1, padding: 18 },
@@ -442,28 +590,27 @@ const styles = StyleSheet.create({
     gap: 14,
     marginBottom: 16,
   },
-  avatarCircle: {
-    width: 50,
-    height: 50,
-    borderRadius: 25,
+  accountIconBox: {
+    width: 46,
+    height: 46,
+    borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  avatarText: { fontSize: 22, fontWeight: '800', color: '#0A0B0D' },
   userInfoCol: { flex: 1 },
   userNameText: { fontSize: 16, marginBottom: 4 },
   badgeRow: { flexDirection: 'row' },
   userBadge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 },
-  userBadgeText: { fontSize: 10, fontWeight: '700', letterSpacing: 1 },
+  userBadgeText: { fontSize: 10.5, fontWeight: '700', letterSpacing: 0.6 },
   primaryActionBtn: {
-    height: 46,
+    minHeight: 48,
     borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
   },
   primaryActionBtnText: { color: '#0A0B0D', fontSize: 15 },
   signOutBtn: {
-    height: 44,
+    minHeight: 48,
     borderRadius: 14,
     borderWidth: 1,
     alignItems: 'center',
@@ -473,53 +620,70 @@ const styles = StyleSheet.create({
   cardTitleRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'flex-start',
+    alignItems: 'center',
     marginBottom: 14,
   },
-  subBadge: { fontSize: 10.5, letterSpacing: 1.2, marginBottom: 2 },
-  cardTitle: { fontSize: 17 },
-  cardSubtitle: { fontSize: 12.5, marginTop: 2, marginBottom: 14, lineHeight: 18 },
+  cardTitle: { fontSize: 18 },
+  rhythmMeta: { fontSize: 13, marginTop: 2 },
   editPill: {
+    minHeight: 40,
     paddingHorizontal: 12,
-    paddingVertical: 6,
     borderRadius: 14,
     borderWidth: 1,
-  },
-  editPillText: { fontSize: 12 },
-  habitsGrid: { gap: 8, marginBottom: 16 },
-  habitItem: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: 14,
-    paddingVertical: 10,
+    gap: 6,
+  },
+  editPillText: { fontSize: 13 },
+  rhythmErrorText: {
+    color: '#F87171',
+    fontSize: 13,
+    marginBottom: 10,
+  },
+  rhythmList: { gap: 10 },
+  windowGroupLabel: { fontSize: 12.5, marginTop: 4 },
+  pairRow: { flexDirection: 'row', gap: 10 },
+  cardSubtitle: { fontSize: 13, marginTop: 4, marginBottom: 14, lineHeight: 18 },
+  biometricsStrip: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 14,
+  },
+  bioTile: {
+    flex: 1,
     borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 10,
+    alignItems: 'flex-start',
+    gap: 4,
   },
-  habitLabel: { fontSize: 13 },
-  habitValue: { fontSize: 13 },
-  customizeHabitsBtn: {
-    height: 48,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  customizeHabitsBtnText: { color: '#0A0B0D', fontSize: 14 },
+  bioLabel: { fontSize: 11.5 },
+  bioVal: { fontSize: 15 },
   syncFeedbackBox: {
     borderRadius: 12,
     borderWidth: 1,
     padding: 10,
     marginBottom: 12,
   },
-  syncFeedbackText: { fontSize: 12, lineHeight: 17 },
+  syncFeedbackText: { fontSize: 12.5, lineHeight: 17 },
   integrationBtns: { flexDirection: 'row', gap: 10 },
   syncBtn: {
-    height: 48,
+    minHeight: 48,
+    borderRadius: 14,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+  },
+  syncBtnText: { fontSize: 14 },
+  resetCard: {
+    minHeight: 48,
     borderRadius: 14,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  syncBtnText: { fontSize: 14 },
-  onboardingResetLink: { marginTop: 14, alignItems: 'center' },
-  onboardingResetText: { fontSize: 12.5 },
+  resetText: { fontSize: 13.5 },
 });

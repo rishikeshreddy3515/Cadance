@@ -1,92 +1,84 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Alert,
+  AppState,
+  Platform,
+  ScrollView,
+  StatusBar,
   StyleSheet,
-  View,
   Text,
   TouchableOpacity,
-  StatusBar,
-  ScrollView,
-  Alert,
-  Platform,
-  AppState,
+  View,
 } from 'react-native';
+import { ArrowRightLeft, Bell, Check, HelpCircle, Moon, Pause, Play, Sun } from 'lucide-react-native';
 import { SafeAreaView, useTabBarBottomPadding } from '../components/common/SafeArea';
-import { Canvas, Circle, RadialGradient, vec } from '@shopify/react-native-skia';
-import { useTheme } from '../theme/useTheme';
-import { FONTS, TABULAR_NUMS_STYLE } from '../theme/typography';
-import { ACTIVITY_COLORS, CadenceActivity } from '../theme/colors';
 import { DotMatrixBackground } from '../components/common/DotMatrixBackground';
-import { TickGauge } from '../components/common/TickGauge';
-import { RhythmRuler } from '../components/common/RhythmRuler';
+import { EnergyWhySheet } from '../components/energy/EnergyWhySheet';
 import { CadenceTabBar, NavTab } from '../navigation/CadenceTabBar';
+import { useTheme } from '../theme/useTheme';
+import { ACTIVITY_COLORS, CadenceActivity } from '../theme/colors';
+import { FONTS, TABULAR_NUMS_STYLE } from '../theme/typography';
 import { useEnergyStore } from '../store/useEnergyStore';
 import { useTaskStore } from '../store/useTaskStore';
 import { useCalendarStore } from '../store/useCalendarStore';
 import { useTimetableStore } from '../store/useTimetableStore';
 import { useFocusStore } from '../store/useFocusStore';
-import { syncService, IntegrationStatusSummary } from '../services/syncService';
-import { classifyEventCategory } from '../utils/deviceCalendarMapper';
-import { expandTimetableClassesForWindow } from '../utils/timetableParser';
 import { getEnergyForecastSummary } from '../engine/circadianEngine';
-import { getDeviceTimezone, getLocalTimeParts, utcIsoToLocalParts } from '../utils/timezone';
-import { TaskDetailModal } from '../components/tasks/TaskDetailModal';
+import { getDeviceTimezone, getLocalTimeParts } from '../utils/timezone';
+import { expandTimetableClassesForWindow } from '../utils/timetableParser';
+import { computeFocusRemainingMs, formatDurationMMSS } from '../utils/focusSessionMath';
+import { formatTimeForDisplay } from '../utils/timePickerUtils';
+import {
+  buildTodayAgenda,
+  formatTimeUntilStart,
+  getCategoryPlainLabel,
+  getPlainEnergyWhySentence,
+  getTimeGreeting,
+} from '../utils/todaySummary';
 import type { Task } from '../types/task';
 
 interface TodayScreenProps {
   onNavigateTab?: (tab: NavTab) => void;
-  onOpenEnergyCurve?: () => void;
-  onOpenConnect?: () => void;
   onAddTask?: () => void;
   onEditTask?: (task: Task) => void;
   onReplan?: (reason?: string) => void;
-  onViewTasks?: () => void;
-  onResetOnboarding?: () => void;
+  onOpenNotifications?: () => void;
   onLongPressAi?: () => void;
-}
-
-interface UpNextItem {
-  id: string;
-  taskId?: string;
-  timetableClassId?: string;
-  occurrenceDate?: string;
-  title: string;
-  category: CadenceActivity;
-  time: string;
-  subtitle: string;
 }
 
 export const TodayScreen: React.FC<TodayScreenProps> = ({
   onNavigateTab,
-  onOpenEnergyCurve,
-  onOpenConnect,
   onAddTask,
   onEditTask,
   onReplan,
-  onViewTasks,
-  onResetOnboarding,
+  onOpenNotifications,
   onLongPressAi,
 }) => {
   const { theme, isDark, toggleTheme } = useTheme();
   const tabBarBottomPadding = useTabBarBottomPadding();
-  const { dailyBiometrics, activeRoutineAtom, selectedEnergyBoostOptionsAtom, currentEnergyScoreSelector } = useEnergyStore();
-  const { tasks, fetchTasks, overdueTasksCountSelector, scheduleTaskToTimeline } = useTaskStore();
-  const [viewingTaskId, setViewingTaskId] = useState<string | null>(null);
-  const viewingTask = viewingTaskId ? tasks.find((t) => t.id === viewingTaskId) || null : null;
+  const { dailyBiometrics, activeRoutineAtom, selectedEnergyBoostOptionsAtom } = useEnergyStore();
+  const { tasks, fetchTasks, overdueTasksCountSelector } = useTaskStore();
   const { events } = useCalendarStore();
   const timetableClasses = useTimetableStore((s) => s.classes);
   const activeFocusSession = useFocusStore((s) => s.activeSession);
-  const focusStats = useFocusStore((s) => s.stats);
-  const openFocusModal = useFocusStore((s) => s.openModal);
   const startFocus = useFocusStore((s) => s.startFocus);
+  const pauseFocus = useFocusStore((s) => s.pauseFocus);
+  const resumeFocus = useFocusStore((s) => s.resumeFocus);
+  const finishFocus = useFocusStore((s) => s.finishFocus);
+  const openFocusModal = useFocusStore((s) => s.openModal);
 
-  const [integrationStatus, setIntegrationStatus] = useState<IntegrationStatusSummary | null>(null);
   const [nowTick, setNowTick] = useState(() => Date.now());
+  const [whySheetVisible, setWhySheetVisible] = useState(false);
   const timeZone = getDeviceTimezone();
+  const isTimerRunning = activeFocusSession?.status === 'running';
 
   useEffect(() => {
-    fetchTasks().catch(() => { });
-    syncService.getIntegrationStatus().then(setIntegrationStatus).catch(() => { });
-    const interval = setInterval(() => setNowTick(Date.now()), 30_000);
+    fetchTasks().catch(() => {});
+  }, [fetchTasks]);
+
+  useEffect(() => {
+    const tickIntervalMs = isTimerRunning ? 1000 : 30_000;
+    const interval = setInterval(() => setNowTick(Date.now()), tickIntervalMs);
     const appSub = AppState.addEventListener('change', (state) => {
       if (state === 'active') setNowTick(Date.now());
     });
@@ -94,10 +86,20 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({
       clearInterval(interval);
       appSub.remove();
     };
-  }, [fetchTasks]);
+  }, [isTimerRunning]);
+
+  const nowParts = useMemo(
+    () => getLocalTimeParts(new Date(nowTick), timeZone),
+    [nowTick, timeZone]
+  );
+
+  const greeting = useMemo(
+    () => getTimeGreeting(nowParts.decimalHour),
+    [nowParts.decimalHour]
+  );
 
   const dateFormatted = useMemo(() => {
-    return new Intl.DateTimeFormat('en-US', {
+    return new Intl.DateTimeFormat(undefined, {
       weekday: 'long',
       day: 'numeric',
       month: 'long',
@@ -105,124 +107,64 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({
     }).format(new Date(nowTick));
   }, [timeZone, nowTick]);
 
-  const currentHour = useMemo(
-    () => getLocalTimeParts(new Date(nowTick), timeZone).decimalHour,
-    [nowTick, timeZone]
-  );
-
-  const energyInfo = currentEnergyScoreSelector();
-  const isMeasuredBiometrics = dailyBiometrics?.source === 'measured';
-  const heroPercentage =
-    isMeasuredBiometrics && typeof dailyBiometrics.readinessScore === 'number'
-      ? dailyBiometrics.readinessScore
-      : energyInfo.score;
-
   const energyForecastText = useMemo(
     () =>
       getEnergyForecastSummary(
-        currentHour,
+        nowParts.decimalHour,
         activeRoutineAtom,
         selectedEnergyBoostOptionsAtom,
         dailyBiometrics
       ),
-    [currentHour, activeRoutineAtom, selectedEnergyBoostOptionsAtom, dailyBiometrics]
+    [nowParts.decimalHour, activeRoutineAtom, selectedEnergyBoostOptionsAtom, dailyBiometrics]
   );
 
-  // Live Up Next items converted cleanly into user's local timezone
-  const upNextItems = useMemo(() => {
-    const todayStr = getLocalTimeParts(new Date(), timeZone).dateStr;
-    const items: UpNextItem[] = [];
+  const whyExplanation = useMemo(
+    () =>
+      getPlainEnergyWhySentence(
+        nowParts.decimalHour,
+        activeRoutineAtom,
+        selectedEnergyBoostOptionsAtom,
+        dailyBiometrics
+      ),
+    [nowParts.decimalHour, activeRoutineAtom, selectedEnergyBoostOptionsAtom, dailyBiometrics]
+  );
 
-    tasks
-      .filter((t) => !t.isCompleted && t.scheduledStartTime)
-      .forEach((t) => {
-        const localParts = utcIsoToLocalParts(t.scheduledStartTime, timeZone);
-        if (!localParts || localParts.dateStr !== todayStr) return;
-
-        const cat = t.taskCategory || t.category || 'deep_work';
-        const spec = ACTIVITY_COLORS[cat] || ACTIVITY_COLORS.deep_work;
-        items.push({
-          id: `task-${t.id}`,
-          title: t.title,
-          category: cat,
-          time: localParts.hhmm,
-          subtitle: `${spec.label} · ${t.isInPeakWindow ? 'peak' : 'scheduled'}`,
-        });
-      });
-
+  const todayEvents = useMemo(() => {
     const todayClasses = expandTimetableClassesForWindow(
       timetableClasses,
-      todayStr,
-      todayStr,
+      nowParts.dateStr,
+      nowParts.dateStr,
       timeZone
     );
+    return [...events, ...todayClasses];
+  }, [events, timetableClasses, nowParts.dateStr, timeZone]);
 
-    [...events, ...todayClasses].forEach((ev) => {
-      if (ev.isAllDay || ev.id.startsWith('event-task-')) return;
-      const localParts = utcIsoToLocalParts(ev.startTime, timeZone);
-      if (!localParts || localParts.dateStr !== todayStr) return;
+  const agenda = useMemo(
+    () =>
+      buildTodayAgenda({
+        tasks,
+        events: todayEvents,
+        todayStr: nowParts.dateStr,
+        timeZone,
+        activeFocusTaskId: activeFocusSession?.taskId,
+      }),
+    [tasks, todayEvents, nowParts.dateStr, timeZone, activeFocusSession?.taskId]
+  );
 
-      const isTimetable = ev.id.startsWith('tt-');
-      const cat = ev.category || classifyEventCategory(ev.title, ev.description);
-      const spec = ACTIVITY_COLORS[cat] || ACTIVITY_COLORS.deep_work;
-      items.push({
-        id: isTimetable ? ev.id : `ev-${ev.id}`,
-        timetableClassId: isTimetable ? ev.metadata?.timetableClassId : undefined,
-        occurrenceDate: isTimetable ? ev.metadata?.occurrenceDate : undefined,
-        title: ev.title,
-        category: cat,
-        time: localParts.hhmm,
-        subtitle: isTimetable
-          ? `Class · locked${ev.location ? ` · ${ev.location}` : ''}`
-          : `${spec.label} · calendar`,
-      });
-    });
+  const unscheduledActiveTasks = useMemo(
+    () => tasks.filter((t) => !t.isCompleted && !(t.scheduledStartTime || t.scheduled_start)),
+    [tasks]
+  );
 
-    return items.sort((a, b) => a.time.localeCompare(b.time)).slice(0, 6);
-  }, [tasks, events, timetableClasses, timeZone]);
+  const fallbackUnscheduledTask =
+    !agenda.upNextTask && unscheduledActiveTasks.length > 0 ? unscheduledActiveTasks[0] : null;
 
-  // Honest deep work remaining duration
-  const deepWorkLeftText = useMemo(() => {
-    const deepMinutes = tasks
-      .filter((t) => !t.isCompleted && (t.taskCategory || t.category) === 'deep_work')
-      .reduce((acc, t) => acc + (t.durationMinutes || t.estimatedDurationMinutes || 30), 0);
-
-    if (deepMinutes <= 0) return 'No deep work scheduled';
-    const h = Math.floor(deepMinutes / 60);
-    const m = deepMinutes % 60;
-    return `${h > 0 ? `${h}h ` : ''}${m > 0 ? `${m}m ` : ''}deep work left`;
-  }, [tasks]);
-
+  const hasAnyActiveTask = tasks.some((t) => !t.isCompleted);
   const overdueCount = overdueTasksCountSelector();
 
-  const healthConnected = Boolean(
-    integrationStatus?.health.enabled && integrationStatus?.health.available
-  );
-  const gcalConnected = integrationStatus?.gcal.status === 'connected';
-
-  const handleBellPress = () => {
-    const totalPending = tasks.filter((t) => !t.isCompleted).length;
-    if (overdueCount > 0) {
-      Alert.alert(
-        'Schedule Attention Needed',
-        `You have ${overdueCount} overdue task${overdueCount > 1 ? 's' : ''}. Would you like Cadence to replan your day around your current energy curve?`,
-        [
-          { text: 'Dismiss', style: 'cancel' },
-          {
-            text: 'Replan Schedule',
-            onPress: () => onReplan?.(`${overdueCount} overdue task${overdueCount > 1 ? 's' : ''} need rebalancing`),
-          },
-        ]
-      );
-      return;
-    }
-
-    Alert.alert(
-      'All Caught Up',
-      totalPending > 0
-        ? `You have ${totalPending} active task${totalPending > 1 ? 's' : ''} aligned with today’s circadian curve.`
-        : 'No pending reminders right now. Tap "+ Add task" to schedule your focus block.'
-    );
+  const renderCategoryColor = (category: string) => {
+    const spec = ACTIVITY_COLORS[category as CadenceActivity] || ACTIVITY_COLORS.deep_work;
+    return isDark ? spec.dark : spec.light;
   };
 
   return (
@@ -230,118 +172,51 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
       <DotMatrixBackground />
 
-      {/* Soft Radial Ambient Glow */}
-      <View style={styles.glowContainer} pointerEvents="none">
-        <Canvas style={styles.glowCanvas}>
-          <Circle cx={120} cy={120} r={120}>
-            <RadialGradient
-              c={vec(120, 120)}
-              r={120}
-              colors={[
-                isDark ? 'rgba(104, 231, 142, 0.22)' : 'rgba(91, 138, 60, 0.15)',
-                'transparent',
-              ]}
-            />
-          </Circle>
-        </Canvas>
-      </View>
-
       <SafeAreaView style={styles.safeArea}>
-        {/* Top Bar: Connected Pills (H, G) + Theme Switcher + Bell */}
-        <View style={styles.topBar}>
-          <TouchableOpacity
-            style={styles.sourcePillGroup}
-            onPress={onOpenConnect}
-            activeOpacity={0.8}
-          >
-            <View
-              style={[
-                styles.sourceCircle,
-                {
-                  backgroundColor: healthConnected
-                    ? isDark
-                      ? '#2A3B29'
-                      : '#DDEAE9'
-                    : theme.primarySurface,
-                  borderColor: healthConnected ? theme.primaryOlive : theme.border,
-                  zIndex: 2,
-                },
-              ]}
-            >
-              <Text
-                style={[
-                  styles.sourceCircleText,
-                  {
-                    color: healthConnected ? theme.primaryOlive : theme.secondaryText,
-                    fontFamily: FONTS.urbanistBold,
-                  },
-                ]}
-              >
-                H
-              </Text>
-            </View>
-            <View
-              style={[
-                styles.sourceCircle,
-                {
-                  backgroundColor: gcalConnected
-                    ? isDark
-                      ? '#2A3B29'
-                      : '#DDEAE9'
-                    : theme.primarySurface,
-                  borderColor: gcalConnected ? theme.primaryOlive : theme.border,
-                  marginLeft: -8,
-                  zIndex: 1,
-                },
-              ]}
-            >
-              <Text
-                style={[
-                  styles.sourceCircleText,
-                  {
-                    color: gcalConnected ? theme.primaryOlive : theme.secondaryText,
-                    fontFamily: FONTS.urbanistBold,
-                  },
-                ]}
-              >
-                G
-              </Text>
-            </View>
-          </TouchableOpacity>
+        <View style={styles.topHeader}>
+          <View style={styles.greetingCol}>
+            <Text style={[styles.greetingTitle, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
+              {greeting}
+            </Text>
+            <Text style={[styles.dateSubtitle, { color: theme.secondaryText, fontFamily: FONTS.urbanistMedium }]}>
+              {dateFormatted}
+            </Text>
+          </View>
 
-          <View style={styles.topRightActions}>
+          <View style={styles.headerActions}>
             <TouchableOpacity
-              style={[
-                styles.themeToggleBtn,
-                { backgroundColor: theme.primarySurface, borderColor: theme.border },
-              ]}
+              accessibilityRole="button"
+              accessibilityLabel={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+              style={[styles.iconButton, { backgroundColor: theme.primarySurface, borderColor: theme.border }]}
               onPress={toggleTheme}
               activeOpacity={0.8}
             >
-              <Text style={[styles.themeToggleText, { color: theme.text }]}>
-                {isDark ? '🌙' : '☀️'}
-              </Text>
+              {isDark ? (
+                <Moon size={19} color={theme.text} strokeWidth={2} />
+              ) : (
+                <Sun size={19} color={theme.text} strokeWidth={2} />
+              )}
             </TouchableOpacity>
 
             <TouchableOpacity
-              style={[
-                styles.bellButton,
-                { backgroundColor: theme.primarySurface, borderColor: theme.border },
-              ]}
-              onPress={handleBellPress}
+              accessibilityRole="button"
+              accessibilityLabel={
+                overdueCount > 0
+                  ? `Notifications, ${overdueCount} tasks need attention`
+                  : 'Notifications and quiet hours'
+              }
+              style={[styles.iconButton, { backgroundColor: theme.primarySurface, borderColor: theme.border }]}
+              onPress={onOpenNotifications}
               activeOpacity={0.8}
             >
-              <Text style={{ fontSize: 18 }}>🔔</Text>
-              {overdueCount > 0 && (
-                <View
-                  style={[
-                    styles.bellBadge,
-                    { backgroundColor: theme.indicators.badgeRed },
-                  ]}
-                >
-                  <Text style={styles.bellBadgeText}>{overdueCount}</Text>
+              <Bell size={19} color={theme.text} strokeWidth={2} />
+              {overdueCount > 0 ? (
+                <View style={[styles.bellBadge, { backgroundColor: theme.indicators.badgeRed }]}>
+                  <Text style={[styles.bellBadgeText, TABULAR_NUMS_STYLE]}>
+                    {overdueCount > 9 ? '9+' : overdueCount}
+                  </Text>
                 </View>
-              )}
+              ) : null}
             </TouchableOpacity>
           </View>
         </View>
@@ -351,170 +226,362 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({
           contentContainerStyle={[styles.scrollContent, { paddingBottom: tabBarBottomPadding }]}
           showsVerticalScrollIndicator={false}
         >
-          {/* Screen Title & Live Date */}
-          <View style={styles.headerBlock}>
-            <Text style={[styles.screenTitle, { color: theme.text, fontFamily: FONTS.urbanistLight }]}>
-              Today
-            </Text>
-            <Text style={[styles.dateSubtitle, { color: theme.secondaryText, fontFamily: FONTS.urbanistMedium }]}>
-              {dateFormatted}
-            </Text>
-          </View>
+          {activeFocusSession ? (
+            <View
+              style={[
+                styles.heroCard,
+                { backgroundColor: theme.tints.oliveTint.bg, borderColor: theme.primaryOlive },
+              ]}
+            >
+              <View style={styles.heroTopRow}>
+                <View style={[styles.statusBadge, { backgroundColor: theme.primaryOlive }]}>
+                  <Text style={[styles.statusBadgeText, { fontFamily: FONTS.urbanistBold }]}>
+                    In progress
+                  </Text>
+                </View>
 
-          {/* Energy / Readiness Hero Card */}
-          <TouchableOpacity
-            style={[
-              styles.heroCard,
-              {
-                backgroundColor: theme.tints.oliveTint.bg,
-                borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(0, 0, 0, 0.08)',
-              },
-            ]}
-            onPress={() => onNavigateTab?.('Energy')}
-            activeOpacity={0.88}
-          >
-            <View style={styles.heroCardLeft}>
-              <View>
-                <Text style={[styles.heroCardTitle, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
-                  {isMeasuredBiometrics ? 'Readiness' : 'Energy forecast'}
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  accessibilityLabel="Open focus timer view"
+                  onPress={openFocusModal}
+                  style={styles.timerPillBtn}
+                >
+                  <Text
+                    style={[
+                      styles.liveTimerText,
+                      TABULAR_NUMS_STYLE,
+                      { color: theme.text, fontFamily: FONTS.urbanistBold },
+                    ]}
+                  >
+                    {formatDurationMMSS(computeFocusRemainingMs(activeFocusSession, nowTick))}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+
+              <Text style={[styles.heroTaskTitle, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
+                {activeFocusSession.taskTitle}
+              </Text>
+
+              <View style={styles.heroButtonsRow}>
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  accessibilityLabel={activeFocusSession.status === 'paused' ? 'Resume task' : 'Pause task'}
+                  style={[
+                    styles.secondaryHeroBtn,
+                    { backgroundColor: theme.primarySurface, borderColor: theme.border },
+                  ]}
+                  onPress={() => {
+                    if (activeFocusSession.status === 'paused') {
+                      void resumeFocus();
+                    } else {
+                      void pauseFocus();
+                    }
+                  }}
+                  activeOpacity={0.82}
+                >
+                  {activeFocusSession.status === 'paused' ? (
+                    <Play size={16} color={theme.text} strokeWidth={2.2} />
+                  ) : (
+                    <Pause size={16} color={theme.text} strokeWidth={2.2} />
+                  )}
+                  <Text style={[styles.secondaryHeroBtnText, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
+                    {activeFocusSession.status === 'paused' ? 'Resume' : 'Pause'}
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  accessibilityLabel="Mark task done"
+                  style={[styles.primaryHeroBtn, { backgroundColor: theme.primaryOlive }]}
+                  onPress={() => {
+                    void finishFocus('done');
+                  }}
+                  activeOpacity={0.85}
+                >
+                  <Check size={17} color="#0A0B0D" strokeWidth={2.5} />
+                  <Text style={[styles.primaryHeroBtnText, { fontFamily: FONTS.urbanistBold }]}>
+                    Done
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          ) : agenda.upNextTask && agenda.upNextTask.task ? (
+            <View
+              style={[
+                styles.heroCard,
+                { backgroundColor: theme.primarySurface, borderColor: theme.border },
+              ]}
+            >
+              <View style={styles.heroTopRow}>
+                <Text style={[styles.eyebrowText, { color: theme.primaryOlive, fontFamily: FONTS.urbanistBold }]}>
+                  Up next
                 </Text>
-                <Text style={[styles.heroCardSubtitle, { color: theme.secondaryText, fontFamily: FONTS.urbanistRegular }]}>
-                  {energyForecastText} · {isMeasuredBiometrics ? 'Measured' : 'Routine model'}
+                <Text
+                  style={[
+                    styles.countdownText,
+                    TABULAR_NUMS_STYLE,
+                    { color: theme.secondaryText, fontFamily: FONTS.urbanistSemiBold },
+                  ]}
+                >
+                  {formatTimeUntilStart(agenda.upNextTask.startMinutes, nowParts.minutesFromMidnight)}
                 </Text>
               </View>
 
-              <Text style={[styles.readinessMetric, TABULAR_NUMS_STYLE, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
-                {heroPercentage}%
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel={`Edit ${agenda.upNextTask.title}`}
+                onPress={() => onEditTask?.(agenda.upNextTask!.task!)}
+                activeOpacity={0.75}
+              >
+                <Text style={[styles.heroTaskTitle, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
+                  {agenda.upNextTask.title}
+                </Text>
+
+                <View style={styles.heroMetaRow}>
+                  <Text
+                    style={[
+                      styles.heroTimeText,
+                      TABULAR_NUMS_STYLE,
+                      { color: theme.text, fontFamily: FONTS.urbanistSemiBold },
+                    ]}
+                  >
+                    {formatTimeForDisplay(agenda.upNextTask.startTime)} – {formatTimeForDisplay(agenda.upNextTask.endTime)}
+                  </Text>
+
+                  <View
+                    style={[
+                      styles.categoryChip,
+                      { backgroundColor: theme.secondarySurface, borderColor: theme.border },
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.categoryDot,
+                        { backgroundColor: renderCategoryColor(agenda.upNextTask.category) },
+                      ]}
+                    />
+                    <Text style={[styles.categoryChipText, { color: theme.text, fontFamily: FONTS.urbanistMedium }]}>
+                      {agenda.upNextTask.categoryLabel}
+                    </Text>
+                  </View>
+                </View>
+              </TouchableOpacity>
+
+              <View style={styles.heroButtonsRow}>
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  accessibilityLabel={`Start ${agenda.upNextTask.title}`}
+                  style={[styles.primaryHeroBtn, { backgroundColor: theme.primaryOlive }]}
+                  onPress={() => {
+                    void startFocus(agenda.upNextTask!.task!);
+                  }}
+                  activeOpacity={0.85}
+                >
+                  <Play size={16} color="#0A0B0D" strokeWidth={2.4} />
+                  <Text style={[styles.primaryHeroBtnText, { fontFamily: FONTS.urbanistBold }]}>
+                    Start
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  accessibilityLabel={`Move ${agenda.upNextTask.title}`}
+                  style={[
+                    styles.secondaryHeroBtn,
+                    { backgroundColor: theme.secondarySurface, borderColor: theme.border },
+                  ]}
+                  onPress={() => onReplan?.()}
+                  activeOpacity={0.82}
+                >
+                  <ArrowRightLeft size={16} color={theme.text} strokeWidth={2} />
+                  <Text style={[styles.secondaryHeroBtnText, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
+                    Move
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          ) : fallbackUnscheduledTask ? (
+            <View
+              style={[
+                styles.heroCard,
+                { backgroundColor: theme.primarySurface, borderColor: theme.border },
+              ]}
+            >
+              <View style={styles.heroTopRow}>
+                <Text style={[styles.eyebrowText, { color: theme.primaryOlive, fontFamily: FONTS.urbanistBold }]}>
+                  Up next
+                </Text>
+                <Text style={[styles.countdownText, { color: theme.secondaryText, fontFamily: FONTS.urbanistMedium }]}>
+                  Not timed yet
+                </Text>
+              </View>
+
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel={`Edit ${fallbackUnscheduledTask.title}`}
+                onPress={() => onEditTask?.(fallbackUnscheduledTask)}
+                activeOpacity={0.75}
+              >
+                <Text style={[styles.heroTaskTitle, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
+                  {fallbackUnscheduledTask.title}
+                </Text>
+
+                <View style={styles.heroMetaRow}>
+                  <Text
+                    style={[
+                      styles.heroTimeText,
+                      TABULAR_NUMS_STYLE,
+                      { color: theme.secondaryText, fontFamily: FONTS.urbanistMedium },
+                    ]}
+                  >
+                    {fallbackUnscheduledTask.durationMinutes || fallbackUnscheduledTask.estimatedDurationMinutes} min
+                  </Text>
+
+                  <View
+                    style={[
+                      styles.categoryChip,
+                      { backgroundColor: theme.secondarySurface, borderColor: theme.border },
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.categoryDot,
+                        {
+                          backgroundColor: renderCategoryColor(
+                            fallbackUnscheduledTask.taskCategory || fallbackUnscheduledTask.category || 'deep_work'
+                          ),
+                        },
+                      ]}
+                    />
+                    <Text style={[styles.categoryChipText, { color: theme.text, fontFamily: FONTS.urbanistMedium }]}>
+                      {getCategoryPlainLabel(fallbackUnscheduledTask.taskCategory || fallbackUnscheduledTask.category)}
+                    </Text>
+                  </View>
+                </View>
+              </TouchableOpacity>
+
+              <View style={styles.heroButtonsRow}>
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  accessibilityLabel={`Start ${fallbackUnscheduledTask.title}`}
+                  style={[styles.primaryHeroBtn, { backgroundColor: theme.primaryOlive }]}
+                  onPress={() => {
+                    void startFocus(fallbackUnscheduledTask);
+                  }}
+                  activeOpacity={0.85}
+                >
+                  <Play size={16} color="#0A0B0D" strokeWidth={2.4} />
+                  <Text style={[styles.primaryHeroBtnText, { fontFamily: FONTS.urbanistBold }]}>
+                    Start
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  accessibilityLabel={`Move ${fallbackUnscheduledTask.title}`}
+                  style={[
+                    styles.secondaryHeroBtn,
+                    { backgroundColor: theme.secondarySurface, borderColor: theme.border },
+                  ]}
+                  onPress={() => onEditTask?.(fallbackUnscheduledTask)}
+                  activeOpacity={0.82}
+                >
+                  <ArrowRightLeft size={16} color={theme.text} strokeWidth={2} />
+                  <Text style={[styles.secondaryHeroBtnText, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
+                    Move
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          ) : !hasAnyActiveTask ? (
+            <View
+              style={[
+                styles.heroCard,
+                { backgroundColor: theme.primarySurface, borderColor: theme.border },
+              ]}
+            >
+              <Text style={[styles.emptyHeadline, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
+                Nothing planned yet. Add your first task.
+              </Text>
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel="Add your first task"
+                style={[styles.primaryHeroBtn, { backgroundColor: theme.primaryOlive, marginTop: 14, alignSelf: 'flex-start', paddingHorizontal: 22 }]}
+                onPress={onAddTask}
+                activeOpacity={0.85}
+              >
+                <Text style={[styles.primaryHeroBtnText, { fontFamily: FONTS.urbanistBold }]}>
+                  Add task
+                </Text>
+              </TouchableOpacity>
+            </View>
+          ) : null}
+
+          <View
+            style={[
+              styles.energyHintRow,
+              { backgroundColor: theme.primarySurface, borderColor: theme.border },
+            ]}
+          >
+            <View style={styles.energyHintLeft}>
+              <View style={[styles.energyDot, { backgroundColor: theme.primaryOlive }]} />
+              <Text
+                style={[
+                  styles.energyHintText,
+                  TABULAR_NUMS_STYLE,
+                  { color: theme.text, fontFamily: FONTS.urbanistMedium },
+                ]}
+              >
+                {energyForecastText}
               </Text>
             </View>
 
-            <View style={styles.heroCardRight}>
-              <TickGauge percentage={heroPercentage} size={84} needleColor={theme.primaryOlive} />
-            </View>
-          </TouchableOpacity>
-
-          {/* Action Pills Row */}
-          <View style={styles.actionRow}>
             <TouchableOpacity
-              style={[
-                styles.actionPill,
-                { backgroundColor: theme.primarySurface, borderColor: theme.border },
-              ]}
-              onPress={onViewTasks}
-              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel="Why is my energy like this?"
+              onPress={() => setWhySheetVisible(true)}
+              style={styles.whyLinkBtn}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
             >
-              <Text style={[styles.actionPillText, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
-                View tasks
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[
-                styles.actionPill,
-                { backgroundColor: theme.primaryOlive, borderColor: theme.primaryOlive },
-              ]}
-              onPress={onAddTask}
-              activeOpacity={0.8}
-            >
-              <Text style={[styles.actionPillTextPrimary, { fontFamily: FONTS.urbanistBold }]}>
-                + Add task
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[
-                styles.actionPill,
-                { backgroundColor: theme.primarySurface, borderColor: theme.border },
-              ]}
-              onPress={() => onReplan?.()}
-              activeOpacity={0.8}
-            >
-              <Text style={[styles.actionPillText, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
-                Replan
+              <HelpCircle size={15} color={theme.primaryOlive} strokeWidth={2.2} />
+              <Text style={[styles.whyLinkText, { color: theme.primaryOlive, fontFamily: FONTS.urbanistBold }]}>
+                Why?
               </Text>
             </TouchableOpacity>
           </View>
 
-          {/* Active Focus Resume Card or Subtle Focus Launch */}
-          {activeFocusSession ? (
-            <TouchableOpacity
-              style={[
-                styles.emptyUpNextCard,
-                {
-                  marginBottom: 16,
-                  backgroundColor: theme.primarySurface,
-                  borderColor: theme.primaryOlive,
-                },
-              ]}
-              onPress={openFocusModal}
-              activeOpacity={0.85}
-            >
-              <Text style={[styles.emptyUpNextTitle, { color: theme.primaryOlive, fontFamily: FONTS.urbanistBold }]}>
-                ⏱ Focus {activeFocusSession.status === 'paused' ? 'Paused' : 'Running'}: {activeFocusSession.taskTitle}
-              </Text>
-              <Text style={[styles.emptyUpNextSub, { color: theme.secondaryText, fontFamily: FONTS.urbanistRegular }]}>
-                Tap to return to timer
-              </Text>
-            </TouchableOpacity>
-          ) : null}
+          <View style={styles.laterSection}>
+            <Text style={[styles.sectionHeading, { color: theme.secondaryText, fontFamily: FONTS.urbanistSemiBold }]}>
+              Later today
+            </Text>
 
-          {/* Up Next Section */}
-          <View style={styles.sectionBlock}>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-              <Text style={[styles.sectionTitle, { color: theme.text, fontFamily: FONTS.urbanistSemiBold, marginBottom: 0 }]}>
-                Up next
+            {agenda.laterToday.length === 0 ? (
+              <Text style={[styles.laterEmptyText, { color: theme.secondaryText, fontFamily: FONTS.urbanistRegular }]}>
+                {agenda.upNextTask || activeFocusSession
+                  ? 'Nothing else scheduled for today.'
+                  : 'No timed blocks remaining today.'}
               </Text>
-              <TouchableOpacity
-                onPress={() => {
-                  const firstPending = tasks.find((t) => !t.isCompleted) || null;
-                  void startFocus(firstPending, firstPending ? undefined : 25);
-                }}
-              >
-                <Text style={{ color: theme.primaryOlive, fontSize: 13, fontFamily: FONTS.urbanistSemiBold }}>
-                  ▶ Focus{focusStats.todayFocusedMinutes > 0 ? ` (${focusStats.todayFocusedMinutes}m today)` : ''}
-                </Text>
-              </TouchableOpacity>
-            </View>
-
-            {upNextItems.length === 0 ? (
-              <TouchableOpacity
-                style={[
-                  styles.emptyUpNextCard,
-                  { backgroundColor: theme.primarySurface, borderColor: theme.border },
-                ]}
-                onPress={onAddTask}
-                activeOpacity={0.8}
-              >
-                <Text style={[styles.emptyUpNextTitle, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
-                  Nothing scheduled for today yet
-                </Text>
-                <Text style={[styles.emptyUpNextSub, { color: theme.secondaryText, fontFamily: FONTS.urbanistRegular }]}>
-                  Tap to add a task aligned with your peak focus window →
-                </Text>
-              </TouchableOpacity>
             ) : (
-              <View style={styles.eventsList}>
-                {upNextItems.map((item) => {
-                  const spec = ACTIVITY_COLORS[item.category] || ACTIVITY_COLORS.deep_work;
-                  const dotColor = isDark ? spec.dark : spec.light;
-                  const linkedTaskId = item.id.startsWith('task-') ? item.id.slice(5) : null;
-                  const canTap = Boolean(linkedTaskId || item.timetableClassId);
-
+              <View style={styles.laterList}>
+                {agenda.laterToday.map((item) => {
+                  const canTap = Boolean(item.task || (item.timetableClassId && item.occurrenceDate));
                   return (
                     <TouchableOpacity
                       key={item.id}
+                      accessibilityRole={canTap ? 'button' : undefined}
+                      accessibilityLabel={`${formatTimeForDisplay(item.startTime)}, ${item.title}`}
                       disabled={!canTap}
                       onPress={() => {
-                        if (linkedTaskId) {
-                          setViewingTaskId(linkedTaskId);
+                        if (item.task) {
+                          onEditTask?.(item.task);
                         } else if (item.timetableClassId && item.occurrenceDate) {
                           Alert.alert(
                             item.title,
-                            `Locked weekly class (${item.time}). Skip only today's occurrence (${item.occurrenceDate})?`,
+                            `Weekly class (${formatTimeForDisplay(item.startTime)} – ${formatTimeForDisplay(item.endTime)}). Skip today only?`,
                             [
-                              { text: 'Keep Class', style: 'cancel' },
+                              { text: 'Keep class', style: 'cancel' },
                               {
-                                text: 'Skip Today',
+                                text: 'Skip today',
                                 style: 'destructive',
                                 onPress: () => {
                                   void useTimetableStore
@@ -526,94 +593,59 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({
                           );
                         }
                       }}
-                      onLongPress={() => {
-                        if (linkedTaskId) {
-                          const target = tasks.find((t) => t.id === linkedTaskId);
-                          if (target) onEditTask?.(target);
-                        }
-                      }}
-                      activeOpacity={canTap ? 0.8 : 1}
                       style={[
-                        styles.eventCard,
+                        styles.laterRow,
                         { backgroundColor: theme.primarySurface, borderColor: theme.border },
                       ]}
+                      activeOpacity={canTap ? 0.8 : 1}
                     >
-                      <View style={styles.eventCardLeft}>
-                        <Text style={[styles.eventTitle, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
-                          {item.title}
-                        </Text>
-                        <View style={styles.eventCategoryRow}>
-                          <View style={[styles.categoryDot, { backgroundColor: dotColor }]} />
-                          <Text
-                            style={[
-                              styles.eventCategoryText,
-                              { color: theme.secondaryText, fontFamily: FONTS.urbanistMedium },
-                            ]}
-                          >
-                            {item.subtitle}
+                      <Text
+                        style={[
+                          styles.laterTime,
+                          TABULAR_NUMS_STYLE,
+                          { color: theme.primaryOlive, fontFamily: FONTS.urbanistBold },
+                        ]}
+                      >
+                        {formatTimeForDisplay(item.startTime)}
+                      </Text>
+
+                      <Text
+                        style={[styles.laterTitle, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}
+                        numberOfLines={1}
+                      >
+                        {item.title}
+                      </Text>
+
+                      {item.kind === 'class' ? (
+                        <View style={[styles.classTag, { backgroundColor: theme.secondarySurface, borderColor: theme.border }]}>
+                          <Text style={[styles.classTagText, { color: theme.secondaryText, fontFamily: FONTS.urbanistMedium }]}>
+                            Class
                           </Text>
                         </View>
-                      </View>
-
-                      <Text style={[styles.eventTimeText, TABULAR_NUMS_STYLE, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
-                        {item.time}
-                      </Text>
+                      ) : null}
                     </TouchableOpacity>
                   );
                 })}
               </View>
             )}
           </View>
-
-          {/* Today's Rhythm Card */}
-          <TouchableOpacity
-            style={[
-              styles.rhythmCard,
-              { backgroundColor: theme.primarySurface, borderColor: theme.border },
-            ]}
-            onPress={() => (onOpenEnergyCurve ? onOpenEnergyCurve() : onNavigateTab?.('Energy'))}
-            activeOpacity={0.88}
-          >
-            <View style={styles.rhythmHeader}>
-              <Text style={[styles.rhythmTitle, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
-                {deepWorkLeftText}
-              </Text>
-              <Text style={[styles.rhythmTag, { color: theme.secondaryText, fontFamily: FONTS.urbanistRegular }]}>
-                Today&apos;s rhythm →
-              </Text>
-            </View>
-
-            <RhythmRuler currentHour={currentHour} />
-          </TouchableOpacity>
-
-          {onResetOnboarding && (
-            <TouchableOpacity
-              style={styles.resetBtn}
-              onPress={onResetOnboarding}
-              activeOpacity={0.7}
-            >
-              <Text style={[styles.resetBtnText, { color: theme.secondaryText, fontFamily: FONTS.urbanistMedium }]}>
-                ← Adjust Onboarding & Routine
-              </Text>
-            </TouchableOpacity>
-          )}
         </ScrollView>
 
         <CadenceTabBar
           activeTab="Today"
           onSelectTab={(tab) => onNavigateTab?.(tab)}
+          onPressAdd={onAddTask || (() => {})}
           onLongPressAi={onLongPressAi}
         />
 
-        <TaskDetailModal
-          task={viewingTask}
-          visible={Boolean(viewingTask)}
-          onClose={() => setViewingTaskId(null)}
-          onReschedule={(task) => {
-            void scheduleTaskToTimeline(task.id);
-            setViewingTaskId(null);
-          }}
-          onEdit={(task) => onEditTask?.(task)}
+        <EnergyWhySheet
+          visible={whySheetVisible}
+          onClose={() => setWhySheetVisible(false)}
+          currentHour={nowParts.decimalHour}
+          routine={activeRoutineAtom}
+          boosts={selectedEnergyBoostOptionsAtom}
+          biometrics={dailyBiometrics}
+          explanation={whyExplanation}
         />
       </SafeAreaView>
     </View>
@@ -626,46 +658,22 @@ const styles = StyleSheet.create({
     flex: 1,
     paddingTop: Platform.OS === 'android' ? (StatusBar.currentHeight || 28) + 8 : 0,
   },
-  glowContainer: {
-    position: 'absolute',
-    top: 140,
-    right: 20,
-    width: 240,
-    height: 240,
-  },
-  glowCanvas: { width: 240, height: 240 },
-  topBar: {
+  topHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingHorizontal: 20,
     paddingTop: 12,
-    paddingBottom: 6,
+    paddingBottom: 10,
   },
-  sourcePillGroup: { flexDirection: 'row', alignItems: 'center' },
-  sourceCircle: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    borderWidth: 1.5,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  sourceCircleText: { fontSize: 12 },
-  topRightActions: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  themeToggleBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  themeToggleText: { fontSize: 14 },
-  bellButton: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+  greetingCol: { flex: 1 },
+  greetingTitle: { fontSize: 28, lineHeight: 34 },
+  dateSubtitle: { fontSize: 14, marginTop: 2 },
+  headerActions: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  iconButton: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
@@ -673,96 +681,151 @@ const styles = StyleSheet.create({
   },
   bellBadge: {
     position: 'absolute',
-    top: -2,
-    right: -2,
-    minWidth: 16,
-    height: 16,
-    borderRadius: 8,
-    paddingHorizontal: 4,
+    top: 6,
+    right: 6,
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
     alignItems: 'center',
     justifyContent: 'center',
+    paddingHorizontal: 4,
   },
-  bellBadgeText: { fontSize: 9, color: '#FFFFFF', fontWeight: '700' },
+  bellBadgeText: { color: '#FFFFFF', fontSize: 10, fontWeight: '700' },
   scrollView: { flex: 1 },
   scrollContent: {
     paddingHorizontal: 20,
-    paddingTop: 16,
-    paddingBottom: 110,
+    paddingTop: 6,
+    gap: 14,
   },
-  headerBlock: { marginBottom: 18 },
-  screenTitle: { fontSize: 32, letterSpacing: -0.5 },
-  dateSubtitle: { fontSize: 14, marginTop: 2 },
   heroCard: {
-    borderRadius: 24,
-    borderWidth: 1,
-    paddingHorizontal: 20,
-    paddingVertical: 18,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 16,
-  },
-  heroCardLeft: { justifyContent: 'space-between', height: 80 },
-  heroCardTitle: { fontSize: 17 },
-  heroCardSubtitle: { fontSize: 12, marginTop: 1 },
-  readinessMetric: { fontSize: 32, lineHeight: 36 },
-  heroCardRight: { width: 90, alignItems: 'center', justifyContent: 'center' },
-  actionRow: { flexDirection: 'row', gap: 8, marginBottom: 20 },
-  actionPill: {
-    flex: 1,
-    height: 44,
     borderRadius: 22,
     borderWidth: 1,
+    padding: 18,
+  },
+  heroTopRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
     alignItems: 'center',
+    marginBottom: 10,
+  },
+  eyebrowText: {
+    fontSize: 13,
+    letterSpacing: 0.4,
+  },
+  countdownText: { fontSize: 13 },
+  statusBadge: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 10,
+  },
+  statusBadgeText: {
+    fontSize: 12,
+    color: '#0A0B0D',
+  },
+  timerPillBtn: {
+    minHeight: 36,
     justifyContent: 'center',
   },
-  actionPillText: { fontSize: 14 },
-  actionPillTextPrimary: { fontSize: 14, color: '#0A0B0D' },
-  sectionBlock: { marginBottom: 20 },
-  sectionTitle: { fontSize: 17, marginBottom: 12 },
-  eventsList: { gap: 10 },
-  emptyUpNextCard: {
-    borderRadius: 20,
-    borderWidth: 1,
-    padding: 16,
+  liveTimerText: { fontSize: 22 },
+  heroTaskTitle: {
+    fontSize: 21,
+    lineHeight: 27,
+    marginBottom: 10,
   },
-  emptyUpNextTitle: { fontSize: 15, marginBottom: 4 },
-  emptyUpNextSub: { fontSize: 12.5 },
-  eventCard: {
-    borderRadius: 20,
-    borderWidth: 1,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
+  heroMetaRow: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
+    flexWrap: 'wrap',
     alignItems: 'center',
+    gap: 10,
+    marginBottom: 16,
   },
-  eventCardLeft: { flex: 1 },
-  eventTitle: { fontSize: 15, marginBottom: 3 },
-  eventCategoryRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  categoryDot: { width: 6, height: 6, borderRadius: 3 },
-  eventCategoryText: { fontSize: 12 },
-  eventTimeText: { fontSize: 18, marginLeft: 10 },
-  rhythmCard: {
+  heroTimeText: { fontSize: 15 },
+  categoryChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  categoryDot: { width: 7, height: 7, borderRadius: 3.5 },
+  categoryChipText: { fontSize: 12.5 },
+  heroButtonsRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  primaryHeroBtn: {
+    flex: 1,
+    minHeight: 48,
+    borderRadius: 24,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  primaryHeroBtnText: { fontSize: 15, color: '#0A0B0D' },
+  secondaryHeroBtn: {
+    flex: 1,
+    minHeight: 48,
     borderRadius: 24,
     borderWidth: 1,
-    paddingHorizontal: 18,
-    paddingVertical: 16,
-    marginBottom: 24,
-  },
-  rhythmHeader: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 12,
+    justifyContent: 'center',
+    gap: 8,
   },
-  rhythmTitle: { fontSize: 15 },
-  rhythmTag: { fontSize: 12 },
-  resetBtn: {
-    alignSelf: 'center',
-    paddingVertical: 12,
-    paddingHorizontal: 16,
-    marginBottom: 20,
+  secondaryHeroBtnText: { fontSize: 15 },
+  emptyHeadline: { fontSize: 17, lineHeight: 24 },
+  energyHintRow: {
+    minHeight: 52,
+    borderRadius: 16,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
   },
-  resetBtnText: { fontSize: 13 },
+  energyHintLeft: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  energyDot: { width: 8, height: 8, borderRadius: 4 },
+  energyHintText: { flex: 1, fontSize: 14 },
+  whyLinkBtn: {
+    minHeight: 44,
+    minWidth: 56,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 4,
+  },
+  whyLinkText: { fontSize: 14 },
+  laterSection: { marginTop: 4, gap: 10 },
+  sectionHeading: { fontSize: 14 },
+  laterEmptyText: { fontSize: 14, paddingVertical: 6 },
+  laterList: { gap: 8 },
+  laterRow: {
+    minHeight: 52,
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  laterTime: { fontSize: 14, minWidth: 62 },
+  laterTitle: { flex: 1, fontSize: 15 },
+  classTag: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  classTagText: { fontSize: 11 },
 });

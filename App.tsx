@@ -40,13 +40,12 @@ import { supabase, getAuthenticatedSupabaseUser } from './src/api/supabaseClient
 import { OnboardingScreen } from './src/screens/OnboardingScreen';
 import { ConnectScreen } from './src/screens/ConnectScreen';
 import { TodayScreen } from './src/screens/TodayScreen';
-import { TasksScreen } from './src/screens/TasksScreen';
 import { NewTaskScreen } from './src/screens/NewTaskScreen';
 import { ReplanScreen } from './src/screens/ReplanScreen';
-import { EnergyStatusScreen } from './src/screens/EnergyStatusScreen';
-import { CircadianRhythmScreen } from './src/screens/CircadianRhythmScreen';
+import { WeekScreen } from './src/screens/WeekScreen';
 import { ProfileScreen } from './src/screens/ProfileScreen';
 import { AuthScreen } from './src/screens/AuthScreen';
+import { NotificationSettingsModal } from './src/components/notifications/NotificationSettingsModal';
 
 // AI Trigger Modal & Global Undo Snackbar
 import { AskCadenceModal } from './src/components/ai/AskCadenceModal';
@@ -86,7 +85,6 @@ export default function App() {
 
   const [hasCompletedOnboarding, setHasCompletedOnboarding] = useState<boolean | null>(null);
   const [currentTab, setCurrentTab] = useState<NavTab>('Today');
-  const [showCircadianDetail, setShowCircadianDetail] = useState(false);
   const [showConnectModal, setShowConnectModal] = useState(false);
   const [showNewTaskModal, setShowNewTaskModal] = useState(false);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
@@ -94,12 +92,17 @@ export default function App() {
   const [replanReason, setReplanReason] = useState<string | undefined>(undefined);
   const [showAiModal, setShowAiModal] = useState(false);
   const [showAuthModal, setShowAuthModal] = useState(false);
+  const [showTodayNotificationModal, setShowTodayNotificationModal] = useState(false);
 
   // Android hardware Back button dismissal across overlay stack
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       if (showAuthModal) {
         setShowAuthModal(false);
+        return true;
+      }
+      if (showTodayNotificationModal) {
+        setShowTodayNotificationModal(false);
         return true;
       }
       if (showAiModal) {
@@ -120,10 +123,6 @@ export default function App() {
         setEditingTask(null);
         return true;
       }
-      if (currentTab === 'Energy' && showCircadianDetail) {
-        setShowCircadianDetail(false);
-        return true;
-      }
       if (hasCompletedOnboarding && currentTab !== 'Today') {
         setCurrentTab('Today');
         return true;
@@ -133,12 +132,12 @@ export default function App() {
     return () => sub.remove();
   }, [
     showAuthModal,
+    showTodayNotificationModal,
     showAiModal,
     showConnectModal,
     showReplanModal,
     showNewTaskModal,
     currentTab,
-    showCircadianDetail,
     hasCompletedOnboarding,
   ]);
 
@@ -274,8 +273,12 @@ export default function App() {
 
     const respSub = Notifications.addNotificationResponseReceivedListener((response) => {
       const targetScreen = response.notification.request.content.data?.screen;
-      if (targetScreen === 'Energy' || targetScreen === 'Today' || targetScreen === 'Tasks') {
+      if (targetScreen === 'Today' || targetScreen === 'Week' || targetScreen === 'Profile') {
         setCurrentTab(targetScreen);
+      } else if (targetScreen === 'Tasks') {
+        setCurrentTab('Week');
+      } else if (targetScreen === 'Energy') {
+        setCurrentTab('Today');
       }
     });
 
@@ -291,7 +294,6 @@ export default function App() {
       else if (showConnectModal) setCurrentRouteName('Connect');
       else if (showNewTaskModal) setCurrentRouteName('NewTask');
       else if (showReplanModal) setCurrentRouteName('Replan');
-      else if (currentTab === 'Energy' && showCircadianDetail) setCurrentRouteName('CircadianRhythm');
       else setCurrentRouteName(currentTab);
     } else {
       setCurrentRouteName('Onboarding');
@@ -299,7 +301,6 @@ export default function App() {
   }, [
     hasCompletedOnboarding,
     currentTab,
-    showCircadianDetail,
     showConnectModal,
     showNewTaskModal,
     showReplanModal,
@@ -320,22 +321,19 @@ export default function App() {
     storage.set(STORAGE_KEYS.hasCompletedOnboarding, false);
     setHasCompletedOnboarding(false);
     setCurrentTab('Today');
-    setShowCircadianDetail(false);
     setShowConnectModal(false);
     setShowNewTaskModal(false);
     setShowReplanModal(false);
+    setShowTodayNotificationModal(false);
   };
 
   const handleTabChange = (tab: NavTab) => {
-    if (tab !== 'Energy') {
-      setShowCircadianDetail(false);
-    }
     setCurrentTab(tab);
   };
 
-  const handleOpenEnergyCurve = () => {
-    setCurrentTab('Energy');
-    setShowCircadianDetail(true);
+  const openNewTask = () => {
+    setEditingTask(null);
+    setShowNewTaskModal(true);
   };
 
   if (!fontsLoaded || hasCompletedOnboarding === null) {
@@ -381,16 +379,10 @@ export default function App() {
             </View>
           ) : (
             <View style={styles.appContainer}>
-              {/* Screen 2: Today Dashboard */}
               {currentTab === 'Today' && (
                 <TodayScreen
                   onNavigateTab={handleTabChange}
-                  onOpenEnergyCurve={handleOpenEnergyCurve}
-                  onOpenConnect={() => setShowConnectModal(true)}
-                  onAddTask={() => {
-                    setEditingTask(null);
-                    setShowNewTaskModal(true);
-                  }}
+                  onAddTask={openNewTask}
                   onEditTask={(task) => {
                     setEditingTask(task);
                     setShowNewTaskModal(true);
@@ -399,55 +391,38 @@ export default function App() {
                     setReplanReason(reason);
                     setShowReplanModal(true);
                   }}
-                  onViewTasks={() => handleTabChange('Tasks')}
-                  onResetOnboarding={handleResetOnboarding}
+                  onOpenNotifications={() => setShowTodayNotificationModal(true)}
                   onLongPressAi={() => setShowAiModal(true)}
                 />
               )}
 
-              {/* Screen 6: Tasks & Backlog */}
-              {currentTab === 'Tasks' && (
-                <TasksScreen
-                  onAddTask={() => {
-                    setEditingTask(null);
-                    setShowNewTaskModal(true);
-                  }}
+              {currentTab === 'Week' && (
+                <WeekScreen
+                  onNavigateTab={handleTabChange}
+                  onAddTask={openNewTask}
                   onEditTask={(task) => {
                     setEditingTask(task);
                     setShowNewTaskModal(true);
                   }}
-                  onNavigateTab={handleTabChange}
                   onLongPressAi={() => setShowAiModal(true)}
                 />
               )}
 
-              {/* Screen 7: Energy Status & Circadian Wave Detail */}
-              {currentTab === 'Energy' && !showCircadianDetail && (
-                <EnergyStatusScreen
-                  onOpenCircadianRhythm={() => setShowCircadianDetail(true)}
-                  onNavigateTab={handleTabChange}
-                  onLongPressAi={() => setShowAiModal(true)}
-                />
-              )}
-
-              {currentTab === 'Energy' && showCircadianDetail && (
-                <CircadianRhythmScreen
-                  onBack={() => setShowCircadianDetail(false)}
-                  onNavigateTab={handleTabChange}
-                  onLongPressAi={() => setShowAiModal(true)}
-                />
-              )}
-
-              {/* Screen 8: Profile & Circadian Customization */}
               {currentTab === 'Profile' && (
                 <ProfileScreen
                   onNavigateTab={handleTabChange}
+                  onAddTask={openNewTask}
                   onLongPressAi={() => setShowAiModal(true)}
                   onOpenAuth={() => setShowAuthModal(true)}
                   onOpenConnect={() => setShowConnectModal(true)}
                   onResetOnboarding={handleResetOnboarding}
                 />
               )}
+
+              <NotificationSettingsModal
+                visible={showTodayNotificationModal}
+                onClose={() => setShowTodayNotificationModal(false)}
+              />
 
               {/* Device Connections Overlay */}
               {showConnectModal && (
