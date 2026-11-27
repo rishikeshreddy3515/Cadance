@@ -1,14 +1,17 @@
 # Cadence v2 — Android Device Test Checklist
 
-## Before You Test: Build a Fresh Android APK
+## Before You Test: Build a Standalone Preview APK
 
-Phases 2 and 3 added native Android dependencies (`@react-native-community/datetimepicker` and `react-native-svg`). An older installed APK will crash or fail to open time/date pickers and the energy curve. Build and install a new Android APK first:
+Phases 2 and 3 added native Android dependencies (`@react-native-community/datetimepicker` and `react-native-svg`).
 
-```bash
-npx eas-cli@latest build --profile development --platform android
-```
-
-*(Use `--profile preview` if you want a standalone APK without Metro dev server.)*
+- **Recommended (standalone APK — works without keeping a laptop/Metro server running):**
+  ```bash
+  npx eas-cli@latest build --profile preview --platform android
+  ```
+- **Only if developing with Metro live reload** (requires keeping `npx expo start --dev-client` running on your PC on the same Wi-Fi):
+  ```bash
+  npx eas-cli@latest build --profile development --platform android
+  ```
 
 ---
 

@@ -4,7 +4,6 @@ import { StatusBar } from 'expo-status-bar';
 import * as WebBrowser from 'expo-web-browser';
 import * as Notifications from 'expo-notifications';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
 import {
   useFonts,
   Urbanist_300Light,
@@ -72,7 +71,7 @@ export default function App() {
   const replanNotifications = useNotificationStore((s) => s.replanAll);
   const hydrateFocus = useFocusStore((s) => s.hydrate);
 
-  const [fontsLoaded] = useFonts({
+  const [fontsLoaded, fontError] = useFonts({
     Urbanist_300Light,
     Urbanist_400Regular,
     Urbanist_500Medium,
@@ -167,6 +166,19 @@ export default function App() {
     let isMounted = true;
     let unsubscribe: (() => void) | undefined;
 
+    let bootSafetyTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+      if (isMounted) {
+        setHasCompletedOnboarding((prev) => (prev === null ? false : prev));
+      }
+    }, 4500);
+
+    const clearBootTimer = () => {
+      if (bootSafetyTimer) {
+        clearTimeout(bootSafetyTimer);
+        bootSafetyTimer = null;
+      }
+    };
+
     const bootApp = async () => {
       try {
         registerTaskLifecycleHooks({
@@ -192,7 +204,9 @@ export default function App() {
           },
         });
 
-        // Initialize auth session FIRST to avoid guest/authenticated data races
+        const localDone = await storage.get<boolean>(STORAGE_KEYS.hasCompletedOnboarding);
+        let finalOnboardingDone = Boolean(localDone);
+
         unsubscribe = await initializeAuth();
 
         await Promise.all([
@@ -206,8 +220,10 @@ export default function App() {
 
         await hydrateNotifications();
 
-        const localDone = await storage.get<boolean>(STORAGE_KEYS.hasCompletedOnboarding);
-        let finalOnboardingDone = Boolean(localDone);
+        if (isMounted) {
+          setHasCompletedOnboarding(finalOnboardingDone);
+          clearBootTimer();
+        }
 
         const realUser = await getAuthenticatedSupabaseUser();
         if (realUser) {
@@ -220,15 +236,15 @@ export default function App() {
           if (profileData && profileData.has_completed_onboarding !== undefined) {
             finalOnboardingDone = Boolean(profileData.has_completed_onboarding);
             await storage.set(STORAGE_KEYS.hasCompletedOnboarding, finalOnboardingDone);
+            if (isMounted) {
+              setHasCompletedOnboarding(finalOnboardingDone);
+            }
           }
-        }
-
-        if (isMounted) {
-          setHasCompletedOnboarding(finalOnboardingDone);
         }
       } catch {
         if (isMounted) {
           setHasCompletedOnboarding(false);
+          clearBootTimer();
         }
       }
     };
@@ -237,6 +253,7 @@ export default function App() {
 
     return () => {
       isMounted = false;
+      clearBootTimer();
       if (unsubscribe) {
         unsubscribe();
       }
@@ -336,7 +353,7 @@ export default function App() {
     setShowNewTaskModal(true);
   };
 
-  if (!fontsLoaded || hasCompletedOnboarding === null) {
+  if ((!fontsLoaded && !fontError) || hasCompletedOnboarding === null) {
     return (
       <View style={[styles.loadingContainer, { backgroundColor: theme.background }]}>
         <ActivityIndicator size="large" color={theme.primaryOlive} />
@@ -346,10 +363,9 @@ export default function App() {
   }
 
   return (
-    <SafeAreaProvider>
-      <ErrorBoundary>
+    <ErrorBoundary>
+      <SafeAreaProvider>
         <GestureHandlerRootView style={[styles.rootContainer, { backgroundColor: theme.background }]}>
-        <BottomSheetModalProvider>
           <StatusBar style={isDark ? 'light' : 'dark'} />
 
           {!hasCompletedOnboarding ? (
@@ -500,10 +516,9 @@ export default function App() {
               )}
             </View>
           )}
-        </BottomSheetModalProvider>
-      </GestureHandlerRootView>
-      </ErrorBoundary>
-    </SafeAreaProvider>
+        </GestureHandlerRootView>
+      </SafeAreaProvider>
+    </ErrorBoundary>
   );
 }
 

@@ -90,10 +90,11 @@ All 4 Stretch items from the prompt were evaluated and deferred after completing
 
 ## Known Tooling / Environment Notes & Required Rebuild
 
-1. **Fresh Android APK build required:** Because `@react-native-community/datetimepicker` and `react-native-svg` add native Android modules (`Phase 2` and `Phase 3`), older APKs will not contain those native views. Run:
+1. **Fresh standalone Android APK build (`--profile preview`):** Because `@react-native-community/datetimepicker` and `react-native-svg` add native Android modules (`Phase 2` and `Phase 3`), older APKs will not contain those native views. For an APK that works standalone on your phone without running Metro (`npx expo start`), run:
    ```bash
-   npx eas-cli@latest build --profile development --platform android
+   npx eas-cli@latest build --profile preview --platform android
    ```
-   (or `--profile preview` for standalone APK).
-2. **`npx expo-doctor` status:** Reported `19/20` checks passed, with 1 check warning on pre-existing SDK 58 minor/patch drift across `expo` (`58.0.26` vs `~58.1.0`), `expo-auth-session` (`58.0.19` vs `~58.0.20`), `expo-crypto` (`58.0.8` vs `~58.0.9`), `expo-dev-client` (`58.0.21` vs `~58.0.22`), and `expo-notifications` (`58.1.9` vs `~58.1.10`). Existing dependencies were left at their tested build versions during Phases 0–7.
-3. **Local Edge Function edit:** Redeploy `ai-schedule` if you want your hosted Supabase Edge Function to use the Phase 4 plain-language prompt updates.
+   (Only use `--profile development` when actively debugging against `npx expo start --dev-client` on the same Wi-Fi network.)
+2. **Android startup white-screen hardening (post-Phase 7):** Added fallback initial `Metrics` in `SafeAreaProvider` (`src/components/common/SafeArea.tsx`), moved `ErrorBoundary` outside `SafeAreaProvider`/`GestureHandlerRootView` with a pure `<View>` recovery UI, imported `react-native-gesture-handler` at the top of `index.ts`, removed unused `BottomSheetModalProvider` from `App.tsx`, added `fontError` + 4.5s boot safety timeout in `App.tsx`, set `app.json` `"backgroundColor": "#161C14"`, and read app version directly from `app.json` in `ProfileScreen.tsx`.
+3. **`npx expo-doctor` status:** Reported `19/20` checks passed, with 1 check warning on pre-existing SDK 58 minor/patch drift across `expo` (`58.0.26` vs `~58.1.0`), `expo-auth-session` (`58.0.19` vs `~58.0.20`), `expo-crypto` (`58.0.8` vs `~58.0.9`), `expo-dev-client` (`58.0.21` vs `~58.0.22`), and `expo-notifications` (`58.1.9` vs `~58.1.10`). Existing dependencies were left at their tested build versions during Phases 0–7.
+4. **Local Edge Function edit:** Redeploy `ai-schedule` if you want your hosted Supabase Edge Function to use the Phase 4 plain-language prompt updates.

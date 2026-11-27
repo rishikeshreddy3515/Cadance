@@ -1,6 +1,5 @@
 import React from 'react';
-import { StyleSheet, View, Text, TouchableOpacity } from 'react-native';
-import { SafeAreaView } from './SafeArea';
+import { Platform, StatusBar, StyleSheet, View, Text, TouchableOpacity } from 'react-native';
 import { FONTS } from '../../theme/typography';
 
 interface ErrorBoundaryState {
@@ -37,7 +36,7 @@ export class ErrorBoundary extends React.Component<
   render() {
     if (this.state.hasError) {
       return (
-        <SafeAreaView style={styles.container}>
+        <View style={styles.container}>
           <View style={styles.card}>
             <Text style={styles.badge}>CADENCE RECOVERY</Text>
             <Text style={styles.title}>Something went wrong</Text>
@@ -53,7 +52,7 @@ export class ErrorBoundary extends React.Component<
               <Text style={styles.buttonText}>Reload App View</Text>
             </TouchableOpacity>
           </View>
-        </SafeAreaView>
+        </View>
       );
     }
 
@@ -68,6 +67,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     paddingHorizontal: 24,
+    paddingTop: Platform.OS === 'android' ? StatusBar.currentHeight || 28 : 0,
   },
   card: {
     width: '100%',

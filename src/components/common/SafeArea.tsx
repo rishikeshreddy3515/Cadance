@@ -1,5 +1,13 @@
 import React from 'react';
-import { Platform, StatusBar, StyleSheet, UIManager, View, type ViewProps } from 'react-native';
+import {
+  Dimensions,
+  Platform,
+  StatusBar,
+  StyleSheet,
+  UIManager,
+  View,
+  type ViewProps,
+} from 'react-native';
 import {
   SafeAreaInsetsContext,
   SafeAreaProvider as NativeSafeAreaProvider,
@@ -7,6 +15,7 @@ import {
   initialWindowMetrics,
   type Edge,
   type EdgeInsets,
+  type Metrics,
 } from 'react-native-safe-area-context';
 
 const hasNativeSafeAreaSupport =
@@ -15,12 +24,33 @@ const hasNativeSafeAreaSupport =
     UIManager.getViewManagerConfig('RNCSafeAreaProvider') != null &&
     UIManager.getViewManagerConfig('RNCSafeAreaView') != null);
 
+function getFallbackWindowMetrics(): Metrics {
+  const win = Dimensions.get('window');
+  return {
+    frame: {
+      x: 0,
+      y: 0,
+      width: win.width || 360,
+      height: win.height || 800,
+    },
+    insets: {
+      top: Platform.OS === 'android' ? StatusBar.currentHeight || 28 : 0,
+      right: 0,
+      bottom: 0,
+      left: 0,
+    },
+  };
+}
+
 export const SafeAreaProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   if (!hasNativeSafeAreaSupport) {
     return <View style={{ flex: 1 }}>{children}</View>;
   }
   return (
-    <NativeSafeAreaProvider initialMetrics={initialWindowMetrics}>
+    <NativeSafeAreaProvider
+      style={{ flex: 1 }}
+      initialMetrics={initialWindowMetrics ?? getFallbackWindowMetrics()}
+    >
       {children}
     </NativeSafeAreaProvider>
   );

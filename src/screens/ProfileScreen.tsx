@@ -11,7 +11,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import Constants from 'expo-constants';
+import appConfig from '../../app.json';
 import {
   Bell,
   CalendarDays,
@@ -537,7 +537,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
               accessibilityLabel="Send feedback by email"
               style={[styles.syncBtn, { backgroundColor: theme.secondarySurface, borderColor: theme.border }]}
               onPress={() => {
-                const version = Constants.expoConfig?.version || FALLBACK_APP_VERSION;
+                const version = appConfig.expo?.version || FALLBACK_APP_VERSION;
                 const url = buildFeedbackMailtoUrl(version, Platform.OS);
                 Linking.openURL(url).catch(() => {
                   Alert.alert('Send feedback', `Email feedback anytime to ${FEEDBACK_EMAIL}`);
@@ -556,7 +556,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                 App version
               </Text>
               <Text style={[styles.versionValue, TABULAR_NUMS_STYLE, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
-                {Constants.expoConfig?.version || FALLBACK_APP_VERSION}
+                {appConfig.expo?.version || FALLBACK_APP_VERSION}
               </Text>
             </View>
           </View>
