@@ -308,6 +308,7 @@ export const taskService = {
       isCompleted: Boolean(task.isCompleted ?? task.is_completed),
       is_completed: Boolean(task.isCompleted ?? task.is_completed),
       completedAt: task.completedAt || task.completed_at,
+      repeatRule: task.repeatRule || 'none',
       createdAt: nowIso,
       updatedAt: nowIso,
     };

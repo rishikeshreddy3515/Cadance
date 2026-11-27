@@ -29,6 +29,11 @@ import {
   buildTaskEditPatch,
   TaskEditFormInput,
 } from '../utils/taskEditing';
+import {
+  applyUndoToTaskList,
+  createUndoTaskAction,
+  type UndoTaskAction,
+} from '../utils/taskUndo';
 import { useTimetableStore } from './useTimetableStore';
 import { expandTimetableClassesForWindow } from '../utils/timetableParser';
 
@@ -71,6 +76,7 @@ export interface TaskState {
   isHydrated: boolean;
   lastError: string | null;
   recentlyDeletedTask: RecentlyDeletedTask | null;
+  pendingUndo: UndoTaskAction | null;
   editingTaskRequest: Task | null;
 
   hydrate: () => Promise<void>;
@@ -84,12 +90,20 @@ export interface TaskState {
   deleteTask: (taskId: string) => Promise<void>;
   undoDeleteTask: () => Promise<void>;
   dismissUndoDelete: () => void;
+  performUndo: () => Promise<void>;
+  dismissUndo: () => void;
+  recordMoveUndo: (
+    previousTasks: Task[],
+    previousCalendarEvents?: CalendarEvent[],
+    message?: string
+  ) => void;
   toggleTaskCompletion: (taskId: string) => Promise<void>;
   moveTaskBetweenProjects: (taskId: string, targetProjectId: string) => Promise<void>;
   scheduleTaskToTimeline: (
     taskId: string,
     targetDateOrIso?: string,
-    explicitTimeHHMM?: string
+    explicitTimeHHMM?: string,
+    skipMoveUndo?: boolean
   ) => Promise<void>;
   syncExternalTodos: () => Promise<void>;
 
@@ -135,6 +149,7 @@ export const useTaskStore = create<TaskState>((set, get) => ({
   isHydrated: false,
   lastError: null,
   recentlyDeletedTask: null,
+  pendingUndo: null,
   editingTaskRequest: null,
 
   hydrate: async () => {
@@ -303,6 +318,25 @@ export const useTaskStore = create<TaskState>((set, get) => ({
       }
 
       await taskService.updateTask(taskId, updates);
+      const timeChanged =
+        (existing.scheduledStartTime || '') !== (updates.scheduledStartTime || '') ||
+        (existing.dueDate || '') !== (updates.dueDate || '');
+      if (timeChanged && existing.scheduledStartTime) {
+        const undoAction = createUndoTaskAction(
+          'move',
+          `Moved "${existing.title}"`,
+          [existing],
+          prevCalEvent ? [prevCalEvent] : []
+        );
+        clearUndoDeleteTimer();
+        set({ pendingUndo: undoAction, recentlyDeletedTask: null });
+        undoDeleteTimer = setTimeout(() => {
+          if (get().pendingUndo?.id === undoAction.id) {
+            set({ pendingUndo: null, recentlyDeletedTask: null });
+          }
+          undoDeleteTimer = null;
+        }, 5000);
+      }
       void lifecycleHooks.onTaskSaved?.(optimistic);
       return optimistic;
     } catch (err: any) {
@@ -365,18 +399,28 @@ export const useTaskStore = create<TaskState>((set, get) => ({
 
     const updated = prevTasks.filter((t) => t.id !== taskId);
     clearUndoDeleteTimer();
-    const expiresAt = Date.now() + 5000;
+    const undoAction = createUndoTaskAction(
+      'delete',
+      `Deleted "${removed.title}"`,
+      [removed],
+      prevCalEvent ? [prevCalEvent] : []
+    );
     set({
       tasks: updated,
       lastError: null,
-      recentlyDeletedTask: { task: removed, calendarEvent: prevCalEvent, expiresAt },
+      recentlyDeletedTask: {
+        task: removed,
+        calendarEvent: prevCalEvent,
+        expiresAt: undoAction.expiresAt,
+      },
+      pendingUndo: undoAction,
     });
     await tasksPersistence.save(updated);
 
     undoDeleteTimer = setTimeout(() => {
-      const currentUndo = get().recentlyDeletedTask;
-      if (currentUndo && currentUndo.task.id === taskId) {
-        set({ recentlyDeletedTask: null });
+      const currentUndo = get().pendingUndo;
+      if (currentUndo && currentUndo.id === undoAction.id) {
+        set({ recentlyDeletedTask: null, pendingUndo: null });
       }
       undoDeleteTimer = null;
     }, 5000);
@@ -390,6 +434,7 @@ export const useTaskStore = create<TaskState>((set, get) => ({
       set({
         tasks: prevTasks,
         recentlyDeletedTask: null,
+        pendingUndo: null,
         lastError: err?.message || 'Failed to delete task',
       });
       await tasksPersistence.save(prevTasks);
@@ -401,31 +446,106 @@ export const useTaskStore = create<TaskState>((set, get) => ({
   },
 
   undoDeleteTask: async () => {
-    const entry = get().recentlyDeletedTask;
-    if (!entry) return;
-
-    clearUndoDeleteTimer();
-    set({ recentlyDeletedTask: null });
-
-    try {
-      const restored = await taskService.createTask({ ...entry.task });
-      const nextTasks = [restored, ...get().tasks.filter((t) => t.id !== restored.id)];
-      set({ tasks: nextTasks, lastError: null });
-      await tasksPersistence.save(nextTasks);
-
-      if (entry.calendarEvent) {
-        useCalendarStore.getState().addEvent(entry.calendarEvent);
-        await calendarService.upsertEvent(entry.calendarEvent);
-      }
-      void lifecycleHooks.onTaskSaved?.(restored);
-    } catch (err: any) {
-      set({ lastError: err?.message || 'Failed to restore deleted task' });
-    }
+    await get().performUndo();
   },
 
   dismissUndoDelete: () => {
+    get().dismissUndo();
+  },
+
+  recordMoveUndo: (
+    previousTasks: Task[],
+    previousCalendarEvents: CalendarEvent[] = [],
+    message?: string
+  ) => {
+    if (previousTasks.length === 0) return;
     clearUndoDeleteTimer();
-    set({ recentlyDeletedTask: null });
+    const label =
+      message ||
+      (previousTasks.length === 1
+        ? `Moved "${previousTasks[0].title}"`
+        : 'Schedule updated');
+    const undoAction = createUndoTaskAction('move', label, previousTasks, previousCalendarEvents);
+    set({ pendingUndo: undoAction, recentlyDeletedTask: null });
+    undoDeleteTimer = setTimeout(() => {
+      if (get().pendingUndo?.id === undoAction.id) {
+        set({ pendingUndo: null });
+      }
+      undoDeleteTimer = null;
+    }, 5000);
+  },
+
+  performUndo: async () => {
+    const action = get().pendingUndo;
+    if (!action) return;
+
+    clearUndoDeleteTimer();
+    set({ pendingUndo: null, recentlyDeletedTask: null });
+
+    try {
+      if (action.kind === 'delete') {
+        const restoredList: Task[] = [];
+        for (const oldTask of action.previousTasks) {
+          const restored = await taskService.createTask({ ...oldTask });
+          restoredList.push(restored);
+          void lifecycleHooks.onTaskSaved?.(restored);
+        }
+        const restoredIds = new Set(restoredList.map((t) => t.id));
+        const nextTasks = [...restoredList, ...get().tasks.filter((t) => !restoredIds.has(t.id))];
+        set({ tasks: nextTasks, lastError: null });
+        await tasksPersistence.save(nextTasks);
+
+        for (const ev of action.previousCalendarEvents) {
+          useCalendarStore.getState().addEvent(ev);
+          await calendarService.upsertEvent(ev);
+        }
+        return;
+      }
+
+      const nextTasks = applyUndoToTaskList(get().tasks, action);
+      set({ tasks: nextTasks, lastError: null });
+      await tasksPersistence.save(nextTasks);
+
+      for (const prevTask of action.previousTasks) {
+        if (action.kind === 'complete') {
+          await taskService.updateTask(prevTask.id, {
+            isCompleted: Boolean(prevTask.isCompleted),
+            is_completed: Boolean(prevTask.isCompleted),
+            completedAt: prevTask.completedAt,
+          });
+        } else {
+          const hadSchedule = Boolean(prevTask.scheduledStartTime || prevTask.scheduled_start);
+          await taskService.updateTask(prevTask.id, {
+            scheduledEventId: prevTask.scheduledEventId,
+            scheduledStartTime: prevTask.scheduledStartTime,
+            scheduledEndTime: prevTask.scheduledEndTime,
+            scheduled_start: prevTask.scheduled_start,
+            scheduled_end: prevTask.scheduled_end,
+            dueDate: prevTask.dueDate,
+            isInPeakWindow: prevTask.isInPeakWindow,
+            is_in_peak_window: prevTask.is_in_peak_window,
+            clearSchedule: !hadSchedule,
+          } as Partial<Task> & { clearSchedule?: boolean });
+
+          const calEventId = prevTask.scheduledEventId || `event-task-${prevTask.id}`;
+          const prevCal = action.previousCalendarEvents.find((e) => e.id === calEventId);
+          if (prevCal) {
+            useCalendarStore.getState().addEvent(prevCal);
+            await calendarService.upsertEvent(prevCal);
+          } else if (!hadSchedule) {
+            await useCalendarStore.getState().removeEvent(calEventId);
+          }
+        }
+        void lifecycleHooks.onTaskSaved?.(prevTask);
+      }
+    } catch (err: any) {
+      set({ lastError: err?.message || 'Could not undo the last action.' });
+    }
+  },
+
+  dismissUndo: () => {
+    clearUndoDeleteTimer();
+    set({ pendingUndo: null, recentlyDeletedTask: null });
   },
 
   toggleTaskCompletion: async (taskId: string) => {
@@ -438,22 +558,29 @@ export const useTaskStore = create<TaskState>((set, get) => ({
       is_completed: nextCompleted,
       completedAt: nextCompleted ? new Date().toISOString() : undefined,
     });
+
+    if (nextCompleted) {
+      clearUndoDeleteTimer();
+      const undoAction = createUndoTaskAction('complete', `Completed "${task.title}"`, [task], []);
+      set({ pendingUndo: undoAction, recentlyDeletedTask: null });
+      undoDeleteTimer = setTimeout(() => {
+        if (get().pendingUndo?.id === undoAction.id) {
+          set({ pendingUndo: null });
+        }
+        undoDeleteTimer = null;
+      }, 5000);
+    }
   },
 
   moveTaskBetweenProjects: async (taskId: string, targetProjectId: string) => {
     await get().updateTask(taskId, { projectId: targetProjectId });
   },
 
-  /**
-   * Schedules a task onto the timeline cleanly:
-   * - Supports EITHER `(taskId, 'YYYY-MM-DD', 'HH:MM')`, OR `(taskId, 'YYYY-MM-DDTHH:MM:00')`,
-   *   OR `(taskId)` (which invokes the unified conflict-free circadian slot finder).
-   * - Converts local wall clock into exact UTC ISO `timestamptz` strings (never double-`T`).
-   */
   scheduleTaskToTimeline: async (
     taskId: string,
     targetDateOrIso?: string,
-    explicitTimeHHMM?: string
+    explicitTimeHHMM?: string,
+    skipMoveUndo: boolean = false
   ) => {
     const task = get().tasks.find((t) => t.id === taskId);
     if (!task) return;
@@ -546,6 +673,7 @@ export const useTaskStore = create<TaskState>((set, get) => ({
     const peakEndH = timeToDecimalHour(phases.morningPeakFocus.end);
     const isInPeak = isHourInWindow(startH, peakStartH, peakEndH);
 
+    const prevTaskSnapshot = { ...task };
     const newCalendarEvent: CalendarEvent = {
       id: `event-task-${task.id}`,
       calendarId: task.projectId === 'proj-personal' ? 'cal-personal' : 'cal-work',
@@ -566,6 +694,8 @@ export const useTaskStore = create<TaskState>((set, get) => ({
             : '#3B82F6',
     };
 
+    const prevCalEvent = calendarStore.events.find((e) => e.id === newCalendarEvent.id);
+
     calendarStore.addEvent(newCalendarEvent);
     const calOk = await calendarService.upsertEvent(newCalendarEvent);
     if (!calOk) {
@@ -584,6 +714,14 @@ export const useTaskStore = create<TaskState>((set, get) => ({
       isInPeakWindow: isInPeak,
       is_in_peak_window: isInPeak,
     });
+
+    if (!skipMoveUndo) {
+      get().recordMoveUndo(
+        [prevTaskSnapshot],
+        prevCalEvent ? [{ ...prevCalEvent }] : [],
+        `Moved "${task.title}"`
+      );
+    }
 
     void endTimeStr;
   },

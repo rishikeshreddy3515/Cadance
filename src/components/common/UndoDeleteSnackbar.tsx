@@ -1,19 +1,24 @@
 import React from 'react';
 import { StyleSheet, View, Text, TouchableOpacity } from 'react-native';
+import { X } from 'lucide-react-native';
 import { useTheme } from '../../theme/useTheme';
 import { FONTS } from '../../theme/typography';
 import { useTaskStore } from '../../store/useTaskStore';
+import { TAB_BAR_HEIGHT, useSafeInsets } from './SafeArea';
 
 export const UndoDeleteSnackbar: React.FC = () => {
   const { theme, isDark } = useTheme();
-  const recentlyDeletedTask = useTaskStore((s) => s.recentlyDeletedTask);
-  const undoDeleteTask = useTaskStore((s) => s.undoDeleteTask);
-  const dismissUndoDelete = useTaskStore((s) => s.dismissUndoDelete);
+  const insets = useSafeInsets();
+  const pendingUndo = useTaskStore((s) => s.pendingUndo);
+  const performUndo = useTaskStore((s) => s.performUndo);
+  const dismissUndo = useTaskStore((s) => s.dismissUndo);
 
-  if (!recentlyDeletedTask) return null;
+  if (!pendingUndo) return null;
+
+  const bottomOffset = TAB_BAR_HEIGHT + Math.max(insets.bottom, 12) + 12;
 
   return (
-    <View style={styles.wrapper} pointerEvents="box-none">
+    <View style={[styles.wrapper, { bottom: bottomOffset }]} pointerEvents="box-none">
       <View
         accessibilityLiveRegion="polite"
         style={[
@@ -28,32 +33,32 @@ export const UndoDeleteSnackbar: React.FC = () => {
           style={[styles.messageText, { fontFamily: FONTS.urbanistMedium }]}
           numberOfLines={1}
         >
-          Deleted &ldquo;{recentlyDeletedTask.task.title}&rdquo;
+          {pendingUndo.message}
         </Text>
 
         <View style={styles.actionsRow}>
           <TouchableOpacity
             accessibilityRole="button"
-            accessibilityLabel="Undo delete task"
+            accessibilityLabel="Undo last action"
             onPress={() => {
-              void undoDeleteTask();
+              void performUndo();
             }}
             style={[styles.undoBtn, { backgroundColor: theme.primaryOlive }]}
             activeOpacity={0.85}
           >
             <Text style={[styles.undoText, { fontFamily: FONTS.urbanistBold }]}>
-              UNDO
+              Undo
             </Text>
           </TouchableOpacity>
 
           <TouchableOpacity
             accessibilityRole="button"
             accessibilityLabel="Dismiss notification"
-            onPress={dismissUndoDelete}
+            onPress={dismissUndo}
             style={styles.dismissBtn}
             activeOpacity={0.75}
           >
-            <Text style={styles.dismissText}>✕</Text>
+            <X size={16} color="#D1D5DB" strokeWidth={2.2} />
           </TouchableOpacity>
         </View>
       </View>
@@ -66,16 +71,16 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 16,
     right: 16,
-    bottom: 92,
     zIndex: 80,
     alignItems: 'center',
   },
   snackbar: {
     width: '100%',
     maxWidth: 440,
+    minHeight: 54,
     borderRadius: 16,
     borderWidth: 1,
-    paddingVertical: 10,
+    paddingVertical: 8,
     paddingHorizontal: 14,
     flexDirection: 'row',
     alignItems: 'center',
@@ -90,7 +95,7 @@ const styles = StyleSheet.create({
   messageText: {
     flex: 1,
     color: '#F4F4F0',
-    fontSize: 13,
+    fontSize: 13.5,
   },
   actionsRow: {
     flexDirection: 'row',
@@ -98,22 +103,21 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   undoBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 10,
+    minHeight: 38,
+    minWidth: 64,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   undoText: {
+    fontSize: 13.5,
     color: '#0A0B0D',
-    fontSize: 12,
-    letterSpacing: 0.5,
   },
   dismissBtn: {
-    paddingHorizontal: 6,
-    paddingVertical: 4,
-  },
-  dismissText: {
-    color: '#9AA396',
-    fontSize: 13,
-    fontWeight: '700',
+    minWidth: 44,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

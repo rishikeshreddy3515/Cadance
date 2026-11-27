@@ -182,11 +182,17 @@ export const useFocusStore = create<FocusState>((set, get) => ({
       set({ stats: nextStats });
 
       if (outcome === 'done' && cur.taskId) {
-        await useTaskStore.getState().updateTask(cur.taskId, {
-          isCompleted: true,
-          is_completed: true,
-          completedAt: new Date(nowMs).toISOString(),
-        });
+        const taskStore = useTaskStore.getState();
+        const linkedTask = taskStore.tasks.find((t) => t.id === cur.taskId);
+        if (linkedTask && !linkedTask.isCompleted) {
+          await taskStore.toggleTaskCompletion(cur.taskId);
+        } else {
+          await taskStore.updateTask(cur.taskId, {
+            isCompleted: true,
+            is_completed: true,
+            completedAt: new Date(nowMs).toISOString(),
+          });
+        }
       }
       return loggedMinutes;
     }

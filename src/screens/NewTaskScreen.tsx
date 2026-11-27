@@ -1,23 +1,24 @@
-import React, { useState, useMemo } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  StatusBar,
   StyleSheet,
-  View,
   Text,
   TextInput,
   TouchableOpacity,
-  StatusBar,
-  ScrollView,
-  KeyboardAvoidingView,
-  ActivityIndicator,
-  Platform,
+  View,
 } from 'react-native';
-import { SafeAreaView } from '../components/common/SafeArea';
+import { ChevronDown, ChevronUp, Trash2, X } from 'lucide-react-native';
+import { SafeAreaView, useSafeInsets } from '../components/common/SafeArea';
 import { TimeField } from '../components/common/TimeField';
 import { DateField } from '../components/common/DateField';
 import { DurationPicker } from '../components/common/DurationPicker';
 import { useTheme } from '../theme/useTheme';
 import { FONTS, TABULAR_NUMS_STYLE } from '../theme/typography';
-import { CadenceActivity } from '../theme/colors';
+import { ACTIVITY_COLORS, CadenceActivity } from '../theme/colors';
 import { DotMatrixBackground } from '../components/common/DotMatrixBackground';
 import { useTaskStore } from '../store/useTaskStore';
 import { useEnergyStore } from '../store/useEnergyStore';
@@ -25,7 +26,6 @@ import { useCalendarStore } from '../store/useCalendarStore';
 import { useTimetableStore } from '../store/useTimetableStore';
 import { expandTimetableClassesForWindow } from '../utils/timetableParser';
 import { aiScheduler, BestSlotResult } from '../services/aiScheduler';
-import { calculateCircadianPhases } from '../engine/circadianEngine';
 import {
   getDeviceTimezone,
   getLocalDateString,
@@ -41,10 +41,11 @@ import {
   normalizeHHMM,
 } from '../utils/taskEditing';
 import {
+  formatDateForDisplay,
   formatTimeForDisplay,
   validateTaskWindowBeforeBedtime,
 } from '../utils/timePickerUtils';
-import type { Task, TaskEnergyDemand, TaskPriority } from '../types/task';
+import type { Task, TaskEnergyDemand, TaskPriority, TaskRepeatRule } from '../types/task';
 
 interface NewTaskScreenProps {
   editingTask?: Task | null;
@@ -52,17 +53,37 @@ interface NewTaskScreenProps {
   onScheduled?: (taskTitle: string) => void;
 }
 
+const REPEAT_OPTIONS: { key: TaskRepeatRule; label: string }[] = [
+  { key: 'none', label: 'None' },
+  { key: 'daily', label: 'Daily' },
+  { key: 'weekdays', label: 'Weekdays' },
+  { key: 'weekly', label: 'Weekly' },
+];
+
+const ACTIVITY_OPTIONS: { key: CadenceActivity; label: string }[] = [
+  { key: 'deep_work', label: 'Focus' },
+  { key: 'creative_work', label: 'Creative' },
+  { key: 'learning', label: 'Learning' },
+  { key: 'exercise', label: 'Exercise' },
+  { key: 'recovery', label: 'Recovery' },
+  { key: 'meals', label: 'Meals' },
+  { key: 'administration', label: 'Admin' },
+  { key: 'personal', label: 'Personal' },
+];
+
 export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
   editingTask,
   onClose,
   onScheduled,
 }) => {
   const { theme, isDark } = useTheme();
+  const insets = useSafeInsets();
   const tasks = useTaskStore((s) => s.tasks);
   const projects = useTaskStore((s) => s.projects);
   const labels = useTaskStore((s) => s.labels);
   const createTask = useTaskStore((s) => s.createTask);
   const editTask = useTaskStore((s) => s.editTask);
+  const deleteTask = useTaskStore((s) => s.deleteTask);
   const scheduleTaskToTimeline = useTaskStore((s) => s.scheduleTaskToTimeline);
   const activeRoutineAtom = useEnergyStore((s) => s.activeRoutineAtom);
   const dailyBiometrics = useEnergyStore((s) => s.dailyBiometrics);
@@ -93,179 +114,181 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
   );
   const [projectId, setProjectId] = useState<string>(editingTask?.projectId || 'proj-work');
   const [labelIds, setLabelIds] = useState<string[]>(editingTask?.labelIds || []);
-  const [scheduledDate, setScheduledDate] = useState<string>(
+  const [repeatRule, setRepeatRule] = useState<TaskRepeatRule>(editingTask?.repeatRule || 'none');
+
+  const [isPickingTime, setIsPickingTime] = useState(Boolean(initialScheduledParts));
+  const [pickedDate, setPickedDate] = useState<string>(
     initialScheduledParts?.dateStr || editingTask?.dueDate || todayStr
   );
-  const [customTime, setCustomTime] = useState<string>(initialScheduledParts?.hhmm || '');
+  const [pickedTime, setPickedTime] = useState<string>(initialScheduledParts?.hhmm || '');
+  const [moreExpanded, setMoreExpanded] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-  const [isAiFetching, setIsAiFetching] = useState(false);
-  const phases = useMemo(() => calculateCircadianPhases(activeRoutineAtom), [activeRoutineAtom]);
 
-  // Combine tasks, calendar events, and locked timetable classes as occupied context
-  const occupiedSlots = useMemo(() => {
-    const startWindow = todayStr <= scheduledDate ? todayStr : scheduledDate;
-    const endWindow = todayStr >= scheduledDate ? todayStr : scheduledDate;
-    const timetableEvents = expandTimetableClassesForWindow(
-      timetableClasses,
-      startWindow,
-      endWindow,
-      timeZone
-    );
-    return [
-      ...tasks
-        .filter((t) => !t.isCompleted && t.scheduledStartTime)
-        .map((t) => ({
-          id: t.id,
-          title: t.title,
-          startTime: t.scheduledStartTime,
-          endTime: t.scheduledEndTime,
-          durationMinutes: t.durationMinutes || t.estimatedDurationMinutes,
-          isCompleted: t.isCompleted,
-          category: t.taskCategory,
-        })),
-      ...[...calendarEvents, ...timetableEvents]
-        .filter((ev) => !ev.isAllDay)
-        .map((ev) => ({
-          id: ev.id,
-          title: ev.title,
-          startTime: ev.startTime,
-          endTime: ev.endTime,
-        })),
-    ];
-  }, [tasks, calendarEvents, timetableClasses, todayStr, scheduledDate, timeZone]);
+  const buildOccupiedForDate = useCallback(
+    (targetDate: string) => {
+      const timetableEvents = expandTimetableClassesForWindow(
+        timetableClasses,
+        targetDate,
+        targetDate,
+        timeZone
+      );
+      return [
+        ...tasks
+          .filter((t) => !t.isCompleted && t.id !== editingTask?.id && t.scheduledStartTime)
+          .map((t) => ({
+            id: t.id,
+            title: t.title,
+            startTime: t.scheduledStartTime,
+            endTime: t.scheduledEndTime,
+            durationMinutes: t.durationMinutes || t.estimatedDurationMinutes,
+            isCompleted: t.isCompleted,
+            category: t.taskCategory,
+          })),
+        ...[...calendarEvents, ...timetableEvents]
+          .filter((ev) => !ev.isAllDay && ev.id !== editingTask?.scheduledEventId)
+          .map((ev) => ({
+            id: ev.id,
+            title: ev.title,
+            startTime: ev.startTime,
+            endTime: ev.endTime,
+          })),
+      ];
+    },
+    [timetableClasses, timeZone, tasks, editingTask?.id, editingTask?.scheduledEventId, calendarEvents]
+  );
 
-  // Instant 0-latency deterministic circadian slot
-  const deterministicSlot = useMemo<BestSlotResult>(() => {
+  const proposal = useMemo<{ dateStr: string; slot: BestSlotResult }>(() => {
     const nowParts = getLocalTimeParts(new Date(), timeZone);
-    return aiScheduler.getDeterministicBestSlot({
+    const todayOccupied = buildOccupiedForDate(todayStr);
+    const todayCandidate = aiScheduler.getDeterministicBestSlot({
       taskTitle: title.trim() || 'Task',
       category: selectedActivity,
       durationMinutes,
-      currentDate: isValidDateStr(scheduledDate) ? scheduledDate : nowParts.dateStr,
-      nowMinutes: scheduledDate === nowParts.dateStr ? nowParts.minutesFromMidnight : 0,
+      currentDate: todayStr,
+      nowMinutes: nowParts.minutesFromMidnight,
       timeZone,
       routine: activeRoutineAtom,
       biometrics: dailyBiometrics,
       boosts: selectedEnergyBoostOptionsAtom,
-      existingTasks: occupiedSlots,
+      existingTasks: todayOccupied,
     });
+
+    const todayTime = normalizeHHMM(todayCandidate.suggested_start_time || '09:00');
+    const todayStartIso = zonedDateTimeToUtcIso(todayStr, todayTime, timeZone);
+    const excludeIds = editingTask
+      ? [editingTask.id, editingTask.scheduledEventId || `event-task-${editingTask.id}`]
+      : [];
+    const todayConflict = detectScheduleConflicts(
+      todayStartIso,
+      durationMinutes,
+      todayOccupied,
+      excludeIds,
+      timeZone
+    );
+    const todayBedtime = validateTaskWindowBeforeBedtime(
+      todayTime,
+      durationMinutes,
+      activeRoutineAtom?.wakeTime || '06:30',
+      activeRoutineAtom?.sleepTime || '22:30'
+    );
+
+    if (!todayConflict.hasConflict && todayBedtime.valid) {
+      return { dateStr: todayStr, slot: todayCandidate };
+    }
+
+    const tomorrowOccupied = buildOccupiedForDate(tomorrowStr);
+    const tomorrowCandidate = aiScheduler.getDeterministicBestSlot({
+      taskTitle: title.trim() || 'Task',
+      category: selectedActivity,
+      durationMinutes,
+      currentDate: tomorrowStr,
+      nowMinutes: 0,
+      timeZone,
+      routine: activeRoutineAtom,
+      biometrics: dailyBiometrics,
+      boosts: selectedEnergyBoostOptionsAtom,
+      existingTasks: tomorrowOccupied,
+    });
+    return { dateStr: tomorrowStr, slot: tomorrowCandidate };
   }, [
     selectedActivity,
     durationMinutes,
     activeRoutineAtom,
     dailyBiometrics,
     selectedEnergyBoostOptionsAtom,
-    occupiedSlots,
-    scheduledDate,
+    buildOccupiedForDate,
+    todayStr,
+    tomorrowStr,
     timeZone,
     title,
+    editingTask,
   ]);
 
-  const slotContextKey = `${selectedActivity}|${durationMinutes}|${scheduledDate}|${activeRoutineAtom.wakeTime}|${activeRoutineAtom.sleepTime}`;
-  const [aiOverride, setAiOverride] = useState<{ key: string; slot: BestSlotResult } | null>(null);
+  const effectiveDate = isPickingTime && pickedTime ? pickedDate : proposal.dateStr;
+  const effectiveTime =
+    isPickingTime && pickedTime ? pickedTime : proposal.slot.suggested_start_time || '09:00';
 
-  const activeBestSlot =
-    aiOverride && aiOverride.key === slotContextKey ? aiOverride.slot : deterministicSlot;
-  const chosenTime = customTime.trim() || activeBestSlot.suggested_start_time || '09:00';
+  const dayWord =
+    effectiveDate === todayStr
+      ? 'today'
+      : effectiveDate === tomorrowStr
+        ? 'tomorrow'
+        : formatDateForDisplay(effectiveDate);
 
   const sleepWindowValidation = useMemo(
     () =>
       validateTaskWindowBeforeBedtime(
-        chosenTime,
+        effectiveTime,
         durationMinutes,
         activeRoutineAtom?.wakeTime || '06:30',
         activeRoutineAtom?.sleepTime || '22:30'
       ),
-    [chosenTime, durationMinutes, activeRoutineAtom]
+    [effectiveTime, durationMinutes, activeRoutineAtom]
   );
 
   const conflictResult = useMemo(() => {
-    if (!isValidDateStr(scheduledDate) || !isValidTimeHHMM(chosenTime)) {
+    if (!isValidDateStr(effectiveDate) || !isValidTimeHHMM(effectiveTime)) {
       return { hasConflict: false, conflictingTitles: [], summary: null };
     }
-    const cleanTime = normalizeHHMM(chosenTime);
-    const startUtcIso = zonedDateTimeToUtcIso(scheduledDate, cleanTime, timeZone);
+    const cleanTime = normalizeHHMM(effectiveTime);
+    const startUtcIso = zonedDateTimeToUtcIso(effectiveDate, cleanTime, timeZone);
     const excludeIds = editingTask
       ? [editingTask.id, editingTask.scheduledEventId || `event-task-${editingTask.id}`]
       : [];
-    return detectScheduleConflicts(startUtcIso, durationMinutes, occupiedSlots, excludeIds, timeZone);
-  }, [scheduledDate, chosenTime, durationMinutes, occupiedSlots, editingTask, timeZone]);
+    const occupied = buildOccupiedForDate(effectiveDate);
+    return detectScheduleConflicts(startUtcIso, durationMinutes, occupied, excludeIds, timeZone);
+  }, [
+    effectiveDate,
+    effectiveTime,
+    durationMinutes,
+    editingTask,
+    timeZone,
+    buildOccupiedForDate,
+  ]);
 
-  const handleManualAiRefresh = async () => {
-    if (isAiFetching) return;
-    const requestKey = slotContextKey;
-    setIsAiFetching(true);
-    try {
-      const nowParts = getLocalTimeParts(new Date(), timeZone);
-      const targetDate = isValidDateStr(scheduledDate) ? scheduledDate : nowParts.dateStr;
-      const res = await aiScheduler.getBestSlot({
-        taskTitle: title.trim() || `${selectedActivity.replace('_', ' ')} block`,
-        category: selectedActivity,
-        durationMinutes,
-        currentDate: targetDate,
-        nowMinutes: targetDate === nowParts.dateStr ? nowParts.minutesFromMidnight : 0,
-        timeZone,
-        routine: activeRoutineAtom,
-        biometrics: dailyBiometrics,
-        boosts: selectedEnergyBoostOptionsAtom,
-        existingTasks: occupiedSlots,
-      });
-      setAiOverride({ key: requestKey, slot: res });
-      setCustomTime('');
-    } finally {
-      setIsAiFetching(false);
-    }
-  };
-
-  const quickTimePresets = useMemo(
-    () => [
-      { label: `Best focus (${phases.morningPeakFocus.start})`, time: phases.morningPeakFocus.start },
-      { label: `Low energy (${phases.postprandialDip.start})`, time: phases.postprandialDip.start },
-      { label: `Second boost (${phases.afternoonPeak.start})`, time: phases.afternoonPeak.start },
-    ],
-    [phases]
-  );
-
-  const activities: { key: CadenceActivity; label: string; tintBg: string; tintBorder: string; tintText: string }[] = [
-    { key: 'deep_work', label: 'Deep work', tintBg: '#18302A', tintBorder: '#38E1B0', tintText: '#38E1B0' },
-    { key: 'creative_work', label: 'Creative', tintBg: '#2D2320', tintBorder: '#5C3E36', tintText: '#EBB195' },
-    { key: 'learning', label: 'Learning', tintBg: '#2C281D', tintBorder: '#574A2E', tintText: '#F2CC68' },
-    { key: 'exercise', label: 'Exercise', tintBg: '#321D22', tintBorder: '#633239', tintText: '#F87171' },
-    { key: 'recovery', label: 'Recovery', tintBg: '#1D2A1C', tintBorder: '#3F573B', tintText: '#A4D991' },
-    { key: 'meals', label: 'Meals', tintBg: '#2E281C', tintBorder: '#5A4D2E', tintText: '#E2B857' },
-    { key: 'administration', label: 'Admin', tintBg: '#252432', tintBorder: '#454260', tintText: '#C9BCEB' },
-    { key: 'personal', label: 'Personal', tintBg: '#2F1E28', tintBorder: '#573149', tintText: '#D885A3' },
-  ];
-
-  const handleScheduleTask = async (useAiSlot: boolean = true) => {
+  const handleSave = async (withSchedule: boolean = true) => {
     const finalTitle = title.trim();
     if (!finalTitle) {
-      setFormError('Please enter a task title first.');
+      setFormError('Enter what needs doing first.');
       return;
     }
 
-    const cleanDate = scheduledDate.trim();
-    if (!isValidDateStr(cleanDate)) {
-      setFormError('Please choose a valid date.');
-      return;
-    }
-
-    if (useAiSlot && !isValidTimeHHMM(chosenTime)) {
-      setFormError('Please choose a valid time.');
-      return;
-    }
-
-    if (useAiSlot && !sleepWindowValidation.valid) {
-      setFormError(sleepWindowValidation.error || 'Selected time falls outside your waking hours.');
-      return;
+    if (withSchedule) {
+      if (!isValidDateStr(effectiveDate) || !isValidTimeHHMM(effectiveTime)) {
+        setFormError('Pick a valid date and time.');
+        return;
+      }
+      if (!sleepWindowValidation.valid) {
+        setFormError(sleepWindowValidation.error || 'Selected time falls outside waking hours.');
+        return;
+      }
     }
 
     setFormError(null);
     setIsSubmitting(true);
     try {
-      const normalizedTime = useAiSlot ? normalizeHHMM(chosenTime) : undefined;
-
+      const normalizedTime = withSchedule ? normalizeHHMM(effectiveTime) : undefined;
       if (editingTask) {
         await editTask(editingTask.id, {
           title: finalTitle,
@@ -276,10 +299,11 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
           projectId,
           labelIds,
           durationMinutes,
-          dueDate: cleanDate,
-          scheduledDate: cleanDate,
+          dueDate: effectiveDate,
+          scheduledDate: effectiveDate,
           scheduledTime: normalizedTime,
-          isScheduled: useAiSlot,
+          isScheduled: withSchedule,
+          repeatRule,
         });
       } else {
         const task = await createTask({
@@ -292,12 +316,13 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
           estimatedDurationMinutes: durationMinutes,
           durationMinutes,
           taskCategory: selectedActivity,
-          dueDate: cleanDate,
-          source: activeBestSlot.source === 'ai' && useAiSlot && !customTime ? 'ai' : 'manual',
+          dueDate: effectiveDate,
+          repeatRule,
+          source: withSchedule && !isPickingTime ? 'ai' : 'manual',
         });
 
-        if (useAiSlot && normalizedTime) {
-          await scheduleTaskToTimeline(task.id, cleanDate, normalizedTime);
+        if (withSchedule && normalizedTime) {
+          await scheduleTaskToTimeline(task.id, effectiveDate, normalizedTime, true);
         }
       }
 
@@ -310,66 +335,89 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
     }
   };
 
+  const handleDelete = async () => {
+    if (!editingTask || isSubmitting) return;
+    setIsSubmitting(true);
+    try {
+      await deleteTask(editingTask.id);
+      onClose?.();
+    } catch (e: any) {
+      setFormError(e?.message || 'Unable to delete task right now.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const toggleLabel = (id: string) => {
+    setLabelIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const moreSummary = useMemo(() => {
+    const parts: string[] = [];
+    const catSpec = ACTIVITY_OPTIONS.find((a) => a.key === selectedActivity);
+    if (catSpec) parts.push(catSpec.label);
+    parts.push(priority.charAt(0).toUpperCase() + priority.slice(1));
+    parts.push(requiredEnergy === 'low' ? 'Light' : requiredEnergy === 'high' ? 'Heavy' : 'Medium');
+    if (repeatRule !== 'none') parts.push(repeatRule);
+    return parts.join(' · ');
+  }, [selectedActivity, priority, requiredEnergy, repeatRule]);
+
   return (
     <View style={[styles.container, { backgroundColor: isDark ? '#111510' : theme.background }]}>
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
       <DotMatrixBackground />
 
       <SafeAreaView style={styles.safeArea}>
-        {/* Top Header */}
         <View style={styles.topNavRow}>
-          <View>
-            <Text style={[styles.brandLabel, { color: theme.secondaryText, fontFamily: FONTS.urbanistSemiBold }]}>
-              CADENCE
-            </Text>
-            <Text style={[styles.navTitle, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
-              {editingTask ? 'Edit Task' : 'New Task'}
-            </Text>
-          </View>
+          <Text style={[styles.navTitle, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
+            {editingTask ? 'Edit task' : 'New task'}
+          </Text>
 
           <TouchableOpacity
             accessibilityRole="button"
-            accessibilityLabel="Close new task screen"
+            accessibilityLabel="Close"
             style={[
               styles.circleBtn,
-              { backgroundColor: isDark ? 'rgba(29, 36, 26, 0.8)' : theme.primarySurface, borderColor: theme.border },
+              { backgroundColor: isDark ? 'rgba(29, 36, 26, 0.9)' : theme.primarySurface, borderColor: theme.border },
             ]}
             onPress={onClose}
             activeOpacity={0.8}
           >
-            <Text style={[styles.closeIcon, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
-              ✕
-            </Text>
+            <X size={20} color={theme.text} strokeWidth={2.2} />
           </TouchableOpacity>
         </View>
 
         <KeyboardAvoidingView
           style={{ flex: 1 }}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         >
           <ScrollView
             style={styles.scrollView}
-            contentContainerStyle={styles.scrollContent}
+            contentContainerStyle={[
+              styles.scrollContent,
+              { paddingBottom: Math.max(insets.bottom, 24) + 16 },
+            ]}
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
           >
-            {formError && (
-              <View style={styles.errorBanner}>
-                <Text style={styles.errorText}>{formError}</Text>
+            {formError ? (
+              <View accessibilityLiveRegion="polite" style={styles.errorBanner}>
+                <Text style={[styles.errorText, { fontFamily: FONTS.urbanistMedium }]}>{formError}</Text>
               </View>
-            )}
+            ) : null}
 
-            {/* 1. Task Title Input */}
             <View style={styles.section}>
               <Text style={[styles.fieldLabel, { color: theme.secondaryText, fontFamily: FONTS.urbanistSemiBold }]}>
-                WHAT NEEDS DOING
+                What needs doing?
               </Text>
               <View
                 style={[
                   styles.inputWrapper,
                   {
-                    backgroundColor: isDark ? 'rgba(24, 30, 22, 0.8)' : 'rgba(252, 251, 247, 0.9)',
-                    borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : theme.border,
+                    backgroundColor: theme.primarySurface,
+                    borderColor: theme.border,
                   },
                 ]}
               >
@@ -380,99 +428,17 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
                     setTitle(t);
                     if (formError) setFormError(null);
                   }}
-                  placeholder="e.g. Write product spec, review budget..."
+                  placeholder="Write project summary, review notes..."
                   placeholderTextColor={theme.secondaryText}
-                  autoFocus
+                  autoFocus={!editingTask}
                 />
               </View>
             </View>
 
-            {/* 2. Notes & Description */}
-            <View style={styles.section}>
-              <Text style={[styles.fieldLabel, { color: theme.secondaryText, fontFamily: FONTS.urbanistSemiBold }]}>
-                NOTES & DETAILS (OPTIONAL)
-              </Text>
-              <View
-                style={[
-                  styles.inputWrapperMulti,
-                  {
-                    backgroundColor: isDark ? 'rgba(24, 30, 22, 0.8)' : 'rgba(252, 251, 247, 0.9)',
-                    borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : theme.border,
-                  },
-                ]}
-              >
-                <TextInput
-                  style={[styles.descriptionInput, { color: theme.text, fontFamily: FONTS.urbanistRegular }]}
-                  value={description}
-                  onChangeText={setDescription}
-                  placeholder="Add subtasks, links, or context..."
-                  placeholderTextColor={theme.secondaryText}
-                  multiline
-                  numberOfLines={3}
-                  textAlignVertical="top"
-                />
-              </View>
-            </View>
-
-            {/* 3. Activity Category Pills */}
-            <View style={styles.section}>
-              <Text style={[styles.fieldLabel, { color: theme.secondaryText, fontFamily: FONTS.urbanistSemiBold }]}>
-                ACTIVITY CATEGORY
-              </Text>
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.activitiesRow}
-              >
-                {activities.map((act) => {
-                  const isSelected = selectedActivity === act.key;
-                  return (
-                    <TouchableOpacity
-                      key={act.key}
-                      style={[
-                        styles.activityPill,
-                        {
-                          backgroundColor: isSelected
-                            ? '#38E1B0'
-                            : isDark
-                              ? act.tintBg
-                              : '#EAE6DD',
-                          borderColor: isSelected
-                            ? '#38E1B0'
-                            : isDark
-                              ? act.tintBorder
-                              : '#D8D4CA',
-                          borderWidth: 1,
-                        },
-                      ]}
-                      onPress={() => {
-                        setSelectedActivity(act.key);
-                        setCustomTime('');
-                      }}
-                      activeOpacity={0.8}
-                    >
-                      <Text
-                        style={[
-                          styles.activityPillText,
-                          {
-                            color: isSelected ? '#0B2B26' : isDark ? act.tintText : '#4D5348',
-                            fontFamily: isSelected ? FONTS.urbanistBold : FONTS.urbanistMedium,
-                          },
-                        ]}
-                      >
-                        {act.label}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </ScrollView>
-            </View>
-
-            {/* 4. Duration Selector Chips */}
             <View style={styles.section}>
               <View style={styles.sectionHeaderRow}>
                 <Text style={[styles.fieldLabel, { color: theme.secondaryText, fontFamily: FONTS.urbanistSemiBold }]}>
-                  ESTIMATED DURATION
+                  How long?
                 </Text>
                 <Text style={[styles.durationHighlight, TABULAR_NUMS_STYLE, { color: theme.primaryOlive, fontFamily: FONTS.urbanistBold }]}>
                   {durationMinutes} min
@@ -482,328 +448,124 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
               <DurationPicker value={durationMinutes} onChange={setDurationMinutes} />
             </View>
 
-            {/* 5. Priority Selector (includes Urgent) */}
-            <View style={styles.section}>
-              <Text style={[styles.fieldLabel, { color: theme.secondaryText, fontFamily: FONTS.urbanistSemiBold }]}>
-                PRIORITY
+            <View
+              style={[
+                styles.proposalCard,
+                { backgroundColor: theme.primarySurface, borderColor: theme.primaryOlive },
+              ]}
+            >
+              <Text style={[styles.proposalBadge, { color: theme.primaryOlive, fontFamily: FONTS.urbanistBold }]}>
+                {isPickingTime && pickedTime ? 'Picked time' : 'Suggested time'}
               </Text>
-              <View style={styles.priorityRow}>
-                {(['low', 'medium', 'high', 'urgent'] as const).map((p) => {
-                  const isSelected = priority === p;
-                  const pColor =
-                    p === 'urgent'
-                      ? '#EF4444'
-                      : p === 'high'
-                        ? '#F87171'
-                        : p === 'medium'
-                          ? '#F2CC68'
-                          : '#38E1B0';
-                  return (
-                    <TouchableOpacity
-                      key={p}
-                      style={[
-                        styles.priorityBtn,
-                        {
-                          backgroundColor: isSelected
-                            ? isDark
-                              ? 'rgba(255, 255, 255, 0.12)'
-                              : 'rgba(0, 0, 0, 0.08)'
-                            : isDark
-                              ? 'rgba(24, 30, 22, 0.6)'
-                              : theme.primarySurface,
-                          borderColor: isSelected ? pColor : theme.border,
-                        },
-                      ]}
-                      onPress={() => setPriority(p)}
-                      activeOpacity={0.8}
-                    >
-                      <View style={[styles.priorityDot, { backgroundColor: pColor }]} />
-                      <Text
-                        style={[
-                          styles.priorityText,
-                          {
-                            color: isSelected ? theme.text : theme.secondaryText,
-                            fontFamily: isSelected ? FONTS.urbanistBold : FONTS.urbanistMedium,
-                            textTransform: 'capitalize',
-                          },
-                        ]}
-                      >
-                        {p}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-            </View>
 
-            {/* 5b. Energy Demand, Project & Labels */}
-            <View style={styles.section}>
-              <Text style={[styles.fieldLabel, { color: theme.secondaryText, fontFamily: FONTS.urbanistSemiBold }]}>
-                How draining is it?
+              <Text style={[styles.proposalHeadline, TABULAR_NUMS_STYLE, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
+                Best time: {dayWord} {formatTimeForDisplay(effectiveTime)}
               </Text>
-              <View style={styles.priorityRow}>
-                {(['low', 'medium', 'high'] as const).map((level) => {
-                  const isSelected = requiredEnergy === level;
-                  const levelLabel = level === 'low' ? 'Light' : level === 'high' ? 'Heavy' : 'Medium';
-                  return (
-                    <TouchableOpacity
-                      key={level}
-                      accessibilityRole="radio"
-                      accessibilityState={{ selected: isSelected }}
-                      accessibilityLabel={`${levelLabel} effort`}
-                      style={[
-                        styles.priorityBtn,
-                        {
-                          backgroundColor: isSelected ? theme.primaryOlive : theme.primarySurface,
-                          borderColor: isSelected ? theme.primaryOlive : theme.border,
-                        },
-                      ]}
-                      onPress={() => setRequiredEnergy(level)}
-                      activeOpacity={0.8}
-                    >
-                      <Text
-                        style={[
-                          styles.priorityText,
-                          {
-                            color: isSelected ? '#0A0B0D' : theme.secondaryText,
-                            fontFamily: isSelected ? FONTS.urbanistBold : FONTS.urbanistMedium,
-                          },
-                        ]}
-                      >
-                        {levelLabel}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
 
-              <Text style={[styles.fieldLabel, { color: theme.secondaryText, fontFamily: FONTS.urbanistSemiBold, marginTop: 14 }]}>
-                PROJECT & LABELS
+              <Text style={[styles.proposalReason, { color: theme.secondaryText, fontFamily: FONTS.urbanistRegular }]}>
+                {isPickingTime && pickedTime
+                  ? `Scheduled for ${formatDateForDisplay(effectiveDate)} at ${formatTimeForDisplay(effectiveTime)}`
+                  : proposal.slot.reason}
               </Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.activitiesRow}>
-                {projects.map((proj) => {
-                  const isSelected = projectId === proj.id;
-                  return (
-                    <TouchableOpacity
-                      key={proj.id}
-                      style={[
-                        styles.timePresetChip,
-                        {
-                          backgroundColor: isSelected ? proj.color : theme.primarySurface,
-                          borderColor: isSelected ? proj.color : theme.border,
-                        },
-                      ]}
-                      onPress={() => setProjectId(proj.id)}
-                      activeOpacity={0.8}
-                    >
-                      <Text
-                        style={[
-                          styles.timePresetText,
-                          { color: isSelected ? '#FFFFFF' : theme.secondaryText },
-                        ]}
-                      >
-                        {proj.name}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-                {labels.map((lbl) => {
-                  const isSelected = labelIds.includes(lbl.id);
-                  return (
-                    <TouchableOpacity
-                      key={lbl.id}
-                      style={[
-                        styles.timePresetChip,
-                        {
-                          backgroundColor: isSelected ? `${lbl.color}30` : theme.secondarySurface,
-                          borderColor: isSelected ? lbl.color : theme.border,
-                        },
-                      ]}
-                      onPress={() =>
-                        setLabelIds((prev) =>
-                          prev.includes(lbl.id) ? prev.filter((id) => id !== lbl.id) : [...prev, lbl.id]
-                        )
-                      }
-                      activeOpacity={0.8}
-                    >
-                      <Text
-                        style={[
-                          styles.timePresetText,
-                          { color: isSelected ? lbl.color : theme.secondaryText },
-                        ]}
-                      >
-                        #{lbl.name}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </ScrollView>
-            </View>
 
-            {/* 5c. Schedule Date & Time */}
-            <View style={styles.section}>
-              <Text style={[styles.fieldLabel, { color: theme.secondaryText, fontFamily: FONTS.urbanistSemiBold }]}>
-                DATE & TIME
-              </Text>
-              <View style={{ flexDirection: 'row', gap: 8, marginBottom: 10 }}>
+              <View style={styles.proposalButtonsRow}>
                 <TouchableOpacity
+                  accessibilityRole="button"
+                  accessibilityLabel="Use suggested time"
                   style={[
-                    styles.timePresetChip,
+                    styles.choiceBtn,
                     {
-                      backgroundColor: scheduledDate === todayStr ? theme.primaryOlive : theme.primarySurface,
-                      borderColor: scheduledDate === todayStr ? theme.primaryOlive : theme.border,
+                      backgroundColor: !isPickingTime ? theme.primaryOlive : theme.secondarySurface,
+                      borderColor: !isPickingTime ? theme.primaryOlive : theme.border,
                     },
                   ]}
-                  onPress={() => setScheduledDate(todayStr)}
+                  onPress={() => {
+                    setIsPickingTime(false);
+                    setPickedTime('');
+                    setPickedDate(proposal.dateStr);
+                  }}
+                  activeOpacity={0.85}
                 >
-                  <Text style={[styles.timePresetText, { color: scheduledDate === todayStr ? '#0A0B0D' : theme.text }]}>
-                    Today
+                  <Text
+                    style={[
+                      styles.choiceBtnText,
+                      {
+                        color: !isPickingTime ? '#0A0B0D' : theme.text,
+                        fontFamily: !isPickingTime ? FONTS.urbanistBold : FONTS.urbanistSemiBold,
+                      },
+                    ]}
+                  >
+                    Use this time
                   </Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity
+                  accessibilityRole="button"
+                  accessibilityLabel="Pick a custom date and time"
                   style={[
-                    styles.timePresetChip,
+                    styles.choiceBtn,
                     {
-                      backgroundColor: scheduledDate === tomorrowStr ? theme.primaryOlive : theme.primarySurface,
-                      borderColor: scheduledDate === tomorrowStr ? theme.primaryOlive : theme.border,
+                      backgroundColor: isPickingTime ? theme.primaryOlive : theme.secondarySurface,
+                      borderColor: isPickingTime ? theme.primaryOlive : theme.border,
                     },
                   ]}
-                  onPress={() => setScheduledDate(tomorrowStr)}
+                  onPress={() => {
+                    if (!pickedTime) {
+                      setPickedDate(proposal.dateStr);
+                      setPickedTime(proposal.slot.suggested_start_time || '09:00');
+                    }
+                    setIsPickingTime(true);
+                  }}
+                  activeOpacity={0.85}
                 >
-                  <Text style={[styles.timePresetText, { color: scheduledDate === tomorrowStr ? '#0A0B0D' : theme.text }]}>
-                    Tomorrow
+                  <Text
+                    style={[
+                      styles.choiceBtnText,
+                      {
+                        color: isPickingTime ? '#0A0B0D' : theme.text,
+                        fontFamily: isPickingTime ? FONTS.urbanistBold : FONTS.urbanistSemiBold,
+                      },
+                    ]}
+                  >
+                    Pick a time
                   </Text>
                 </TouchableOpacity>
               </View>
 
-              <View style={{ gap: 10 }}>
-                <DateField
-                  label="Date"
-                  value={scheduledDate}
-                  onChange={setScheduledDate}
-                />
-                <TimeField
-                  label="Time"
-                  value={chosenTime}
-                  onChange={setCustomTime}
-                  error={sleepWindowValidation.valid ? null : sleepWindowValidation.error}
-                />
-              </View>
+              {isPickingTime ? (
+                <View style={styles.pickersWrap}>
+                  <DateField
+                    label="Date"
+                    value={pickedDate}
+                    onChange={(d) => {
+                      setPickedDate(d);
+                      if (!pickedTime) setPickedTime(proposal.slot.suggested_start_time || '09:00');
+                    }}
+                  />
+                  <TimeField
+                    label="Time"
+                    value={pickedTime || proposal.slot.suggested_start_time || '09:00'}
+                    onChange={setPickedTime}
+                    error={sleepWindowValidation.valid ? null : sleepWindowValidation.error}
+                  />
+                </View>
+              ) : null}
 
               {conflictResult.hasConflict && conflictResult.summary ? (
-                <View
-                  style={{
-                    marginTop: 10,
-                    backgroundColor: 'rgba(245, 158, 11, 0.14)',
-                    borderColor: 'rgba(245, 158, 11, 0.45)',
-                    borderWidth: 1,
-                    borderRadius: 12,
-                    paddingHorizontal: 12,
-                    paddingVertical: 8,
-                  }}
-                >
-                  <Text style={{ color: '#FBBF24', fontSize: 12, fontFamily: FONTS.urbanistSemiBold }}>
-                    ⚠ {conflictResult.summary}
+                <View style={styles.conflictBox}>
+                  <Text style={[styles.conflictText, { fontFamily: FONTS.urbanistSemiBold }]}>
+                    {conflictResult.summary}
                   </Text>
                 </View>
               ) : null}
             </View>
 
-            {/* 6. Recommended Best Slot Card */}
-            <View
-              style={[
-                styles.aiSlotCard,
-                {
-                  backgroundColor: isDark ? 'rgba(24, 30, 22, 0.85)' : 'rgba(252, 251, 247, 0.92)',
-                  borderColor: theme.primaryOlive,
-                },
-              ]}
-            >
-              <View style={styles.aiCardHeaderRow}>
-                <View style={styles.aiCardLeft}>
-                  <View style={styles.aiTagBadge}>
-                    <Text style={styles.aiTagText}>
-                      {activeBestSlot.source === 'ai' ? 'Suggested for you' : 'Suggested time'}
-                    </Text>
-                  </View>
-                  <Text style={[styles.aiCardTitle, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
-                    {customTime ? 'Selected time' : 'Suggested time'}
-                  </Text>
-                </View>
-
-                {isAiFetching ? (
-                  <ActivityIndicator size="small" color={theme.primaryOlive} />
-                ) : (
-                  <Text style={[styles.aiTimeBadge, TABULAR_NUMS_STYLE, { color: theme.primaryOlive, fontFamily: FONTS.urbanistBold }]}>
-                    {formatTimeForDisplay(chosenTime)}
-                  </Text>
-                )}
-              </View>
-
-              <Text style={[styles.aiReasonText, { color: theme.secondaryText, fontFamily: FONTS.urbanistRegular }]}>
-                {isAiFetching
-                  ? 'Finding better times for your tasks...'
-                  : customTime
-                    ? `Planned for ${formatTimeForDisplay(customTime)}`
-                    : activeBestSlot.reason}
-              </Text>
-
-              {/* Quick window override pills + AI Refresh */}
-              <View style={styles.timePresetRow}>
-                {quickTimePresets.map((preset) => {
-                  const isCustomMatch = customTime === preset.time;
-                  return (
-                    <TouchableOpacity
-                      key={preset.label}
-                      style={[
-                        styles.timePresetChip,
-                        {
-                          backgroundColor: isCustomMatch ? theme.primaryOlive : theme.secondarySurface,
-                          borderColor: isCustomMatch ? theme.primaryOlive : theme.border,
-                        },
-                      ]}
-                      onPress={() => setCustomTime(isCustomMatch ? '' : preset.time)}
-                      activeOpacity={0.8}
-                    >
-                      <Text
-                        style={[
-                          styles.timePresetText,
-                          { color: isCustomMatch ? '#0A0B0D' : theme.secondaryText },
-                        ]}
-                      >
-                        {preset.label}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-
-                <TouchableOpacity
-                  style={[
-                    styles.timePresetChip,
-                    { backgroundColor: theme.secondarySurface, borderColor: theme.primaryOlive },
-                  ]}
-                  onPress={handleManualAiRefresh}
-                  activeOpacity={0.8}
-                >
-                  <Text style={[styles.timePresetText, { color: theme.primaryOlive }]}>
-                    ✨ Best Auto
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-
-            {/* 7. Action CTA Buttons */}
-            <View style={styles.actionButtonsCol}>
+            <View style={styles.primaryActions}>
               <TouchableOpacity
                 accessibilityRole="button"
-                accessibilityLabel={`Schedule task for ${chosenTime}`}
-                style={[
-                  styles.primaryCtaBtn,
-                  { backgroundColor: theme.primaryOlive },
-                  (!title.trim() || isSubmitting) && styles.btnDisabled,
-                ]}
-                onPress={() => handleScheduleTask(true)}
+                accessibilityLabel={editingTask ? 'Save task' : 'Add task'}
+                style={[styles.primaryCtaBtn, { backgroundColor: theme.primaryOlive }]}
+                onPress={() => void handleSave(true)}
                 disabled={isSubmitting}
                 activeOpacity={0.85}
               >
@@ -811,31 +573,336 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
                   <ActivityIndicator color="#0A0B0D" />
                 ) : (
                   <Text style={[styles.primaryCtaText, { fontFamily: FONTS.urbanistBold }]}>
-                    {editingTask
-                      ? conflictResult.hasConflict
-                        ? `Save Changes at ${chosenTime} (Conflict)`
-                        : `Save Changes (${chosenTime})`
-                      : `Schedule for ${chosenTime}`}
+                    {editingTask ? 'Save' : 'Add task'}
                   </Text>
                 )}
               </TouchableOpacity>
 
               <TouchableOpacity
                 accessibilityRole="button"
-                accessibilityLabel={editingTask ? 'Move task to backlog unscheduled' : 'Save task to backlog unscheduled'}
+                accessibilityLabel={editingTask ? 'Remove scheduled time and save' : 'Save without a time'}
                 style={[
                   styles.secondaryCtaBtn,
-                  { borderColor: theme.border, backgroundColor: theme.primarySurface },
-                  (!title.trim() || isSubmitting) && styles.btnDisabled,
+                  { backgroundColor: theme.primarySurface, borderColor: theme.border },
                 ]}
-                onPress={() => handleScheduleTask(false)}
+                onPress={() => void handleSave(false)}
                 disabled={isSubmitting}
                 activeOpacity={0.85}
               >
                 <Text style={[styles.secondaryCtaText, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
-                  {editingTask ? 'Move to Backlog (Unscheduled)' : 'Save to Backlog (Unscheduled)'}
+                  {editingTask ? 'Save without a time' : 'Save without a time'}
                 </Text>
               </TouchableOpacity>
+
+              {editingTask ? (
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  accessibilityLabel="Delete task"
+                  style={[styles.deleteBtn, { borderColor: 'rgba(239, 68, 68, 0.5)' }]}
+                  onPress={() => void handleDelete()}
+                  disabled={isSubmitting}
+                  activeOpacity={0.85}
+                >
+                  <Trash2 size={16} color="#EF4444" strokeWidth={2.2} />
+                  <Text style={[styles.deleteBtnText, { fontFamily: FONTS.urbanistSemiBold }]}>
+                    Delete
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+
+            <View style={[styles.moreCard, { backgroundColor: theme.primarySurface, borderColor: theme.border }]}>
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityState={{ expanded: moreExpanded }}
+                accessibilityLabel="More options"
+                style={styles.moreHeader}
+                onPress={() => setMoreExpanded((v) => !v)}
+                activeOpacity={0.8}
+              >
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.moreTitle, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
+                    More options
+                  </Text>
+                  {!moreExpanded ? (
+                    <Text style={[styles.moreSub, { color: theme.secondaryText, fontFamily: FONTS.urbanistRegular }]}>
+                      {moreSummary}
+                    </Text>
+                  ) : null}
+                </View>
+
+                {moreExpanded ? (
+                  <ChevronUp size={20} color={theme.text} strokeWidth={2} />
+                ) : (
+                  <ChevronDown size={20} color={theme.text} strokeWidth={2} />
+                )}
+              </TouchableOpacity>
+
+              {moreExpanded ? (
+                <View style={styles.moreBody}>
+                  <View>
+                    <Text style={[styles.subLabel, { color: theme.secondaryText, fontFamily: FONTS.urbanistSemiBold }]}>
+                      Notes
+                    </Text>
+                    <View
+                      style={[
+                        styles.inputWrapperMulti,
+                        { backgroundColor: theme.secondarySurface, borderColor: theme.border },
+                      ]}
+                    >
+                      <TextInput
+                        style={[styles.descriptionInput, { color: theme.text, fontFamily: FONTS.urbanistRegular }]}
+                        value={description}
+                        onChangeText={setDescription}
+                        placeholder="Add details or links"
+                        placeholderTextColor={theme.secondaryText}
+                        multiline
+                        numberOfLines={3}
+                        textAlignVertical="top"
+                      />
+                    </View>
+                  </View>
+
+                  <View>
+                    <Text style={[styles.subLabel, { color: theme.secondaryText, fontFamily: FONTS.urbanistSemiBold }]}>
+                      Category
+                    </Text>
+                    <View style={styles.wrapRow}>
+                      {ACTIVITY_OPTIONS.map((act) => {
+                        const selected = selectedActivity === act.key;
+                        const spec = ACTIVITY_COLORS[act.key];
+                        const dot = isDark ? spec.dark : spec.light;
+                        return (
+                          <TouchableOpacity
+                            key={act.key}
+                            accessibilityRole="radio"
+                            accessibilityState={{ selected }}
+                            style={[
+                              styles.optionChip,
+                              {
+                                backgroundColor: selected ? theme.primaryOlive : theme.secondarySurface,
+                                borderColor: selected ? theme.primaryOlive : theme.border,
+                              },
+                            ]}
+                            onPress={() => setSelectedActivity(act.key)}
+                            activeOpacity={0.8}
+                          >
+                            <View style={[styles.dotSmall, { backgroundColor: selected ? '#0A0B0D' : dot }]} />
+                            <Text
+                              style={[
+                                styles.optionChipText,
+                                {
+                                  color: selected ? '#0A0B0D' : theme.text,
+                                  fontFamily: selected ? FONTS.urbanistBold : FONTS.urbanistMedium,
+                                },
+                              ]}
+                            >
+                              {act.label}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+                  </View>
+
+                  <View>
+                    <Text style={[styles.subLabel, { color: theme.secondaryText, fontFamily: FONTS.urbanistSemiBold }]}>
+                      Priority
+                    </Text>
+                    <View style={styles.priorityRow}>
+                      {(['low', 'medium', 'high', 'urgent'] as const).map((p) => {
+                        const selected = priority === p;
+                        return (
+                          <TouchableOpacity
+                            key={p}
+                            accessibilityRole="radio"
+                            accessibilityState={{ selected }}
+                            style={[
+                              styles.segmentBtn,
+                              {
+                                backgroundColor: selected ? theme.primaryOlive : theme.secondarySurface,
+                                borderColor: selected ? theme.primaryOlive : theme.border,
+                              },
+                            ]}
+                            onPress={() => setPriority(p)}
+                            activeOpacity={0.8}
+                          >
+                            <Text
+                              style={[
+                                styles.optionChipText,
+                                {
+                                  color: selected ? '#0A0B0D' : theme.text,
+                                  fontFamily: selected ? FONTS.urbanistBold : FONTS.urbanistMedium,
+                                  textTransform: 'capitalize',
+                                },
+                              ]}
+                            >
+                              {p}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+                  </View>
+
+                  <View>
+                    <Text style={[styles.subLabel, { color: theme.secondaryText, fontFamily: FONTS.urbanistSemiBold }]}>
+                      How draining is it?
+                    </Text>
+                    <View style={styles.priorityRow}>
+                      {(['low', 'medium', 'high'] as const).map((level) => {
+                        const selected = requiredEnergy === level;
+                        const labelText = level === 'low' ? 'Light' : level === 'high' ? 'Heavy' : 'Medium';
+                        return (
+                          <TouchableOpacity
+                            key={level}
+                            accessibilityRole="radio"
+                            accessibilityState={{ selected }}
+                            style={[
+                              styles.segmentBtn,
+                              {
+                                backgroundColor: selected ? theme.primaryOlive : theme.secondarySurface,
+                                borderColor: selected ? theme.primaryOlive : theme.border,
+                              },
+                            ]}
+                            onPress={() => setRequiredEnergy(level)}
+                            activeOpacity={0.8}
+                          >
+                            <Text
+                              style={[
+                                styles.optionChipText,
+                                {
+                                  color: selected ? '#0A0B0D' : theme.text,
+                                  fontFamily: selected ? FONTS.urbanistBold : FONTS.urbanistMedium,
+                                },
+                              ]}
+                            >
+                              {labelText}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+                  </View>
+
+                  <View>
+                    <Text style={[styles.subLabel, { color: theme.secondaryText, fontFamily: FONTS.urbanistSemiBold }]}>
+                      Project
+                    </Text>
+                    <View style={styles.wrapRow}>
+                      {projects.map((proj) => {
+                        const selected = projectId === proj.id;
+                        return (
+                          <TouchableOpacity
+                            key={proj.id}
+                            accessibilityRole="radio"
+                            accessibilityState={{ selected }}
+                            style={[
+                              styles.optionChip,
+                              {
+                                backgroundColor: selected ? theme.primaryOlive : theme.secondarySurface,
+                                borderColor: selected ? theme.primaryOlive : theme.border,
+                              },
+                            ]}
+                            onPress={() => setProjectId(proj.id)}
+                            activeOpacity={0.8}
+                          >
+                            <Text
+                              style={[
+                                styles.optionChipText,
+                                {
+                                  color: selected ? '#0A0B0D' : theme.text,
+                                  fontFamily: selected ? FONTS.urbanistBold : FONTS.urbanistMedium,
+                                },
+                              ]}
+                            >
+                              {proj.name}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+                  </View>
+
+                  <View>
+                    <Text style={[styles.subLabel, { color: theme.secondaryText, fontFamily: FONTS.urbanistSemiBold }]}>
+                      Labels
+                    </Text>
+                    <View style={styles.wrapRow}>
+                      {labels.map((lbl) => {
+                        const selected = labelIds.includes(lbl.id);
+                        return (
+                          <TouchableOpacity
+                            key={lbl.id}
+                            accessibilityRole="checkbox"
+                            accessibilityState={{ checked: selected }}
+                            style={[
+                              styles.optionChip,
+                              {
+                                backgroundColor: selected ? theme.primaryOlive : theme.secondarySurface,
+                                borderColor: selected ? theme.primaryOlive : theme.border,
+                              },
+                            ]}
+                            onPress={() => toggleLabel(lbl.id)}
+                            activeOpacity={0.8}
+                          >
+                            <Text
+                              style={[
+                                styles.optionChipText,
+                                {
+                                  color: selected ? '#0A0B0D' : theme.text,
+                                  fontFamily: selected ? FONTS.urbanistBold : FONTS.urbanistMedium,
+                                },
+                              ]}
+                            >
+                              {lbl.name}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+                  </View>
+
+                  <View>
+                    <Text style={[styles.subLabel, { color: theme.secondaryText, fontFamily: FONTS.urbanistSemiBold }]}>
+                      Repeat
+                    </Text>
+                    <View style={styles.priorityRow}>
+                      {REPEAT_OPTIONS.map((opt) => {
+                        const selected = repeatRule === opt.key;
+                        return (
+                          <TouchableOpacity
+                            key={opt.key}
+                            accessibilityRole="radio"
+                            accessibilityState={{ selected }}
+                            style={[
+                              styles.segmentBtn,
+                              {
+                                backgroundColor: selected ? theme.primaryOlive : theme.secondarySurface,
+                                borderColor: selected ? theme.primaryOlive : theme.border,
+                              },
+                            ]}
+                            onPress={() => setRepeatRule(opt.key)}
+                            activeOpacity={0.8}
+                          >
+                            <Text
+                              style={[
+                                styles.optionChipText,
+                                {
+                                  color: selected ? '#0A0B0D' : theme.text,
+                                  fontFamily: selected ? FONTS.urbanistBold : FONTS.urbanistMedium,
+                                },
+                              ]}
+                            >
+                              {opt.label}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+                  </View>
+                </View>
+              ) : null}
             </View>
           </ScrollView>
         </KeyboardAvoidingView>
@@ -856,137 +923,165 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: 20,
     paddingTop: 10,
-    paddingBottom: 16,
+    paddingBottom: 14,
   },
-  brandLabel: { fontSize: 12, letterSpacing: 1.6 },
-  navTitle: { fontSize: 24, marginTop: 2 },
+  navTitle: { fontSize: 26 },
   circleBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  closeIcon: { fontSize: 15 },
-  scrollView: { flex: 1 },
-  scrollContent: { paddingHorizontal: 20, paddingBottom: 40 },
-  errorBanner: {
-    backgroundColor: '#7F1D1D',
-    borderRadius: 12,
-    padding: 12,
-    marginBottom: 14,
-  },
-  errorText: { color: '#FECACA', fontSize: 13 },
-  section: { marginBottom: 20 },
-  sectionHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  fieldLabel: { fontSize: 12, letterSpacing: 1.2, marginBottom: 8 },
-  durationHighlight: { fontSize: 14 },
-  inputWrapper: {
-    borderRadius: 16,
-    borderWidth: 1,
-    paddingHorizontal: 16,
-    height: 52,
-    justifyContent: 'center',
-  },
-  inputWrapperMulti: {
-    borderRadius: 16,
-    borderWidth: 1,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    minHeight: 88,
-  },
-  titleInput: { fontSize: 16 },
-  descriptionInput: { fontSize: 14, lineHeight: 20 },
-  activitiesRow: { gap: 8, paddingVertical: 4 },
-  activityPill: { paddingHorizontal: 16, paddingVertical: 10, borderRadius: 20 },
-  activityPillText: { fontSize: 13 },
-  durationChipsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  durationChip: {
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 14,
-    borderWidth: 1,
-    minWidth: 54,
-    alignItems: 'center',
-  },
-  durationChipText: { fontSize: 13 },
-  priorityRow: { flexDirection: 'row', gap: 8 },
-  priorityBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 12,
-    borderRadius: 14,
-    borderWidth: 1,
-  },
-  priorityDot: { width: 8, height: 8, borderRadius: 4 },
-  priorityText: { fontSize: 12 },
-  aiSlotCard: {
-    borderRadius: 20,
-    borderWidth: 1.5,
-    padding: 16,
-    marginBottom: 24,
-  },
-  aiCardHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    marginBottom: 8,
-  },
-  aiCardLeft: { flex: 1 },
-  aiTagBadge: { marginBottom: 4 },
-  aiTagText: {
-    fontSize: 10.5,
-    fontWeight: '700',
-    color: '#38E1B0',
-    letterSpacing: 1.2,
-  },
-  aiCardTitle: { fontSize: 16 },
-  aiTimeBadge: { fontSize: 24 },
-  aiReasonText: { fontSize: 13, lineHeight: 18, marginBottom: 12 },
-  timePresetRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-  },
-  timePresetChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 10,
-    borderWidth: 1,
-  },
-  timePresetText: {
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  actionButtonsCol: { gap: 12 },
-  primaryCtaBtn: {
-    height: 54,
-    borderRadius: 27,
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.15,
-    shadowRadius: 8,
-    elevation: 4,
-  },
-  primaryCtaText: { fontSize: 16, fontWeight: '700', color: '#0A0B0D' },
-  secondaryCtaBtn: {
+    width: 48,
     height: 48,
     borderRadius: 24,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  scrollView: { flex: 1 },
+  scrollContent: {
+    paddingHorizontal: 20,
+    gap: 18,
+  },
+  errorBanner: {
+    backgroundColor: 'rgba(239, 68, 68, 0.14)',
+    borderColor: 'rgba(239, 68, 68, 0.45)',
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  errorText: { color: '#F87171', fontSize: 13.5 },
+  section: {},
+  sectionHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  fieldLabel: { fontSize: 14, marginBottom: 8 },
+  durationHighlight: { fontSize: 14, marginBottom: 8 },
+  inputWrapper: {
+    borderRadius: 16,
+    borderWidth: 1,
+    paddingHorizontal: 16,
+    minHeight: 54,
+    justifyContent: 'center',
+  },
+  titleInput: { fontSize: 16 },
+  proposalCard: {
+    borderRadius: 20,
+    borderWidth: 1.5,
+    padding: 16,
+    gap: 8,
+  },
+  proposalBadge: { fontSize: 12.5 },
+  proposalHeadline: { fontSize: 20 },
+  proposalReason: { fontSize: 13.5, lineHeight: 19 },
+  proposalButtonsRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 6,
+  },
+  choiceBtn: {
+    flex: 1,
+    minHeight: 48,
+    borderRadius: 24,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  choiceBtnText: { fontSize: 14 },
+  pickersWrap: {
+    marginTop: 8,
+    gap: 10,
+  },
+  conflictBox: {
+    marginTop: 6,
+    backgroundColor: 'rgba(245, 158, 11, 0.14)',
+    borderColor: 'rgba(245, 158, 11, 0.45)',
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  conflictText: { color: '#FBBF24', fontSize: 12.5 },
+  primaryActions: { gap: 10 },
+  primaryCtaBtn: {
+    minHeight: 54,
+    borderRadius: 27,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  primaryCtaText: { fontSize: 16, color: '#0A0B0D' },
+  secondaryCtaBtn: {
+    minHeight: 48,
+    borderRadius: 24,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   secondaryCtaText: { fontSize: 14 },
-  btnDisabled: { opacity: 0.5 },
+  deleteBtn: {
+    minHeight: 48,
+    borderRadius: 24,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: 'rgba(239, 68, 68, 0.08)',
+  },
+  deleteBtnText: { fontSize: 14, color: '#EF4444' },
+  moreCard: {
+    borderRadius: 20,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  moreHeader: {
+    minHeight: 54,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  moreTitle: { fontSize: 15.5 },
+  moreSub: { fontSize: 12.5, marginTop: 2 },
+  moreBody: {
+    paddingHorizontal: 16,
+    paddingBottom: 16,
+    gap: 16,
+  },
+  subLabel: { fontSize: 13, marginBottom: 8 },
+  inputWrapperMulti: {
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    minHeight: 80,
+  },
+  descriptionInput: { fontSize: 14, lineHeight: 20 },
+  wrapRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  optionChip: {
+    minHeight: 44,
+    paddingHorizontal: 14,
+    borderRadius: 22,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  dotSmall: { width: 7, height: 7, borderRadius: 3.5 },
+  optionChipText: { fontSize: 13 },
+  priorityRow: { flexDirection: 'row', gap: 8 },
+  segmentBtn: {
+    flex: 1,
+    minHeight: 44,
+    borderRadius: 14,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 6,
+  },
 });

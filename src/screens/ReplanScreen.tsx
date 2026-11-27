@@ -136,6 +136,28 @@ export const ReplanScreen: React.FC<ReplanScreenProps> = ({
       setIsApplying(true);
       const timeZone = getDeviceTimezone();
       const today = getLocalTimeParts(new Date(), timeZone).dateStr;
+      const storeSnapshot = useTaskStore.getState();
+      const prevTasksSnapshot: typeof tasks = [];
+      const prevEventIds = new Set<string>();
+      const prevEventsSnapshot: typeof calendarEvents = [];
+
+      for (const change of replanData.suggested_changes) {
+        const target = storeSnapshot.tasks.find(
+          (t) =>
+            (change.taskId && t.id === change.taskId) ||
+            t.title.toLowerCase().includes(change.title.toLowerCase())
+        );
+        if (target && change.newStartTime) {
+          prevTasksSnapshot.push({ ...target });
+          const calId = target.scheduledEventId || `event-task-${target.id}`;
+          if (!prevEventIds.has(calId)) {
+            const ev = useCalendarStore.getState().events.find((e) => e.id === calId);
+            if (ev) prevEventsSnapshot.push({ ...ev });
+            prevEventIds.add(calId);
+          }
+        }
+      }
+
       try {
         for (const change of replanData.suggested_changes) {
           const target = tasks.find(
@@ -144,8 +166,13 @@ export const ReplanScreen: React.FC<ReplanScreenProps> = ({
               t.title.toLowerCase().includes(change.title.toLowerCase())
           );
           if (target && change.newStartTime) {
-            await scheduleTaskToTimeline(target.id, today, change.newStartTime.slice(0, 5));
+            await scheduleTaskToTimeline(target.id, today, change.newStartTime.slice(0, 5), true);
           }
+        }
+        if (prevTasksSnapshot.length > 0) {
+          useTaskStore
+            .getState()
+            .recordMoveUndo(prevTasksSnapshot, prevEventsSnapshot, 'Schedule updated');
         }
       } finally {
         setIsApplying(false);

@@ -1,7 +1,7 @@
 import { calculateCircadianPhases, isHourInWindow } from '../engine/circadianEngine.ts';
 import type { CadenceActivity } from '../theme/colors.ts';
 import type { RoutineModel } from '../types/energy.ts';
-import type { Task, TaskEnergyDemand, TaskPriority } from '../types/task.ts';
+import type { Task, TaskEnergyDemand, TaskPriority, TaskRepeatRule } from '../types/task.ts';
 import {
   addMinutesToTime,
   getDeviceTimezone,
@@ -24,6 +24,7 @@ export interface TaskEditFormInput {
   scheduledDate?: string;
   scheduledTime?: string;
   isScheduled: boolean;
+  repeatRule?: TaskRepeatRule;
 }
 
 export interface ScheduleConflictSlot {
@@ -116,6 +117,7 @@ export function buildTaskEditPatch(
     due_date: effectiveDueDate,
     isInPeakWindow: isInPeak,
     is_in_peak_window: isInPeak,
+    repeatRule: input.repeatRule ?? existing.repeatRule ?? 'none',
   };
 
   if (startUtcIso && endUtcIso) {

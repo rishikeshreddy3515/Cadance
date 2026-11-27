@@ -10,6 +10,7 @@ export type { CadenceActivity };
 export type TaskPriority = 'urgent' | 'high' | 'medium' | 'low';
 export type TaskEnergyDemand = 'high' | 'medium' | 'low';
 export type TaskStatus = 'todo' | 'in_progress' | 'completed' | 'cancelled';
+export type TaskRepeatRule = 'none' | 'daily' | 'weekdays' | 'weekly';
 
 export interface Task {
   id: string;
@@ -48,6 +49,7 @@ export interface Task {
   parent_task_id?: string;
   dueAt?: string;
   actualMinutes?: number;
+  repeatRule?: TaskRepeatRule;
   source?: 'manual' | 'ai' | 'google_tasks';
   isInPeakWindow?: boolean;
   is_in_peak_window?: boolean;
