@@ -690,7 +690,7 @@ export const aiScheduler = {
     return {
       source: 'offline',
       actionType: 'GENERAL_ADVICE',
-      message: `${readinessText}Peak focus runs ${phases.morningPeakFocus.start}–${phases.morningPeakFocus.end}, followed by your post-lunch dip at ${phases.postprandialDip.start} and second wind at ${phases.afternoonPeak.start}.`,
+      message: `${readinessText}Best focus time runs ${phases.morningPeakFocus.start}–${phases.morningPeakFocus.end}, low-energy time at ${phases.postprandialDip.start}, and second boost at ${phases.afternoonPeak.start}.`,
     };
   },
 

@@ -72,7 +72,7 @@ export const NotificationSettingsModal: React.FC<NotificationSettingsModalProps>
     const res = await notificationScheduler.sendTestNotification();
     setFeedback(
       res.ok
-        ? 'Test notification scheduled! It will appear in ~2 seconds.'
+        ? 'Test notification scheduled. It appears in about 2 seconds.'
         : res.error || 'Could not trigger test notification.'
     );
   };
@@ -98,14 +98,14 @@ export const NotificationSettingsModal: React.FC<NotificationSettingsModalProps>
         <View style={[styles.header, { borderBottomColor: theme.border }]}>
           <View>
             <Text style={[styles.title, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
-              Notifications & Quiet Hours
+              Notifications and quiet hours
             </Text>
             <Text style={[styles.subtitle, { color: theme.secondaryText }]}>
               {permissionStatus === 'granted'
                 ? `${scheduledCount} upcoming local reminders queued`
                 : permissionStatus === 'blocked'
                   ? 'Blocked in Android Settings'
-                  : 'Local reminder permission required'}
+                  : 'Notification permission needed'}
             </Text>
           </View>
           <TouchableOpacity
@@ -230,9 +230,9 @@ export const NotificationSettingsModal: React.FC<NotificationSettingsModalProps>
 
             <View style={styles.switchRow}>
               <View style={styles.switchTextWrap}>
-                <Text style={[styles.rowTitle, { color: theme.text }]}>Energy Peak Alerts</Text>
+                <Text style={[styles.rowTitle, { color: theme.text }]}>Best focus time alerts</Text>
                 <Text style={[styles.rowSub, { color: theme.secondaryText }]}>
-                  Notify when your circadian peak focus window begins
+                  Notify when your best focus window starts
                 </Text>
               </View>
               <Switch
@@ -249,9 +249,9 @@ export const NotificationSettingsModal: React.FC<NotificationSettingsModalProps>
 
             <View style={styles.switchRow}>
               <View style={styles.switchTextWrap}>
-                <Text style={[styles.rowTitle, { color: theme.text }]}>Daily Planning Prompt</Text>
+                <Text style={[styles.rowTitle, { color: theme.text }]}>Morning planning check-in</Text>
                 <Text style={[styles.rowSub, { color: theme.secondaryText }]}>
-                  Morning nudge 15m after your routine wake time
+                  Reminder 15m after your wake time
                 </Text>
               </View>
               <Switch
@@ -268,9 +268,9 @@ export const NotificationSettingsModal: React.FC<NotificationSettingsModalProps>
 
             <View style={styles.switchRow}>
               <View style={styles.switchTextWrap}>
-                <Text style={[styles.rowTitle, { color: theme.text }]}>Overdue Task Nudges</Text>
+                <Text style={[styles.rowTitle, { color: theme.text }]}>Task check-ins</Text>
                 <Text style={[styles.rowSub, { color: theme.secondaryText }]}>
-                  Follow-up reminder if a scheduled block slips
+                  Gentle check-in if you have not started a scheduled task yet
                 </Text>
               </View>
               <Switch

@@ -159,7 +159,7 @@ test('CircadianEngine: only measured biometrics affect energy curve (never unava
 test('CircadianEngine: status banner identifies Night Owl peak vs slump accurately', () => {
   const owlRoutine: RoutineModel = { ...baseRoutine, chronotype: 'NIGHT_OWL' };
   const banner = getCircadianStatusBanner(14.5, owlRoutine);
-  assert.equal(banner.badge, 'In your peak');
+  assert.equal(banner.badge, 'Best focus time');
 });
 
 test('CircadianEngine: findBestSlot avoids occupied slots and chooses aligned free gap', () => {

@@ -182,8 +182,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthSuccess, onClose }
             </Text>
             <Text style={styles.subtitle}>
               {isSignUp
-                ? 'Sign up to personalize your circadian energy curve.'
-                : 'Sign in to access your synchronized schedule & rhythms.'}
+                ? 'Sign up to save your daily energy schedule across devices.'
+                : 'Sign in to sync your tasks and daily schedule.'}
             </Text>
           </View>
 

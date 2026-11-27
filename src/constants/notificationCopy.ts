@@ -1,60 +1,60 @@
 export const NOTIFICATION_CHANNELS = {
   taskStart: {
     id: 'task-start',
-    name: 'Task Start Reminders',
-    description: 'Lead-time alerts before your scheduled tasks start.',
+    name: 'Task start reminders',
+    description: 'Alerts before your scheduled tasks start.',
   },
   energyPeak: {
     id: 'energy-peak',
-    name: 'Energy Peak Windows',
-    description: 'Notifications when your circadian focus peak begins.',
+    name: 'Best focus time',
+    description: 'Alerts when your best focus window starts.',
   },
   dailyPlan: {
     id: 'daily-plan',
-    name: 'Daily Planning',
-    description: 'Morning prompt to review and align your daily plan.',
+    name: 'Daily planning',
+    description: 'Morning prompt to review your daily plan.',
   },
   overdue: {
     id: 'overdue',
-    name: 'Overdue Task Nudges',
-    description: 'Follow-up reminders when scheduled tasks slip.',
+    name: 'Task check-ins',
+    description: 'Gentle check-ins for tasks that still need a time.',
   },
   focusSession: {
     id: 'focus-session',
-    name: 'Focus Timer',
-    description: 'Ongoing timer and completion alerts for focus sessions.',
+    name: 'Focus timer',
+    description: 'Ongoing timer and completion alerts.',
   },
 } as const;
 
 export const NOTIFICATION_COPY = {
   taskStart: (taskTitle: string, leadMinutes: number) => ({
     title: leadMinutes > 0 ? `In ${leadMinutes}m: ${taskTitle}` : `Starting now: ${taskTitle}`,
-    body: 'Tap to open your task or start a focus timer.',
+    body: 'Tap to open your task or start.',
   }),
   energyPeak: (peakStart: string, peakEnd: string) => ({
-    title: 'Peak Focus Window Open',
-    body: `Your circadian energy peak runs ${peakStart}–${peakEnd}. Protect this block for deep work.`,
+    title: 'Best focus time starts now',
+    body: `Your highest-energy hours run ${peakStart}–${peakEnd}. Good time for hard work.`,
   }),
   dailyPlan: (pendingCount: number) => ({
-    title: 'Plan Today Around Your Energy',
+    title: 'Plan today around your energy',
     body:
       pendingCount > 0
-        ? `You have ${pendingCount} task${pendingCount === 1 ? '' : 's'} ready to slot today.`
-        : 'Set your top deep-work priority for today’s peak window.',
+        ? `You have ${pendingCount} task${pendingCount === 1 ? '' : 's'} ready for today.`
+        : 'Pick your main focus task for today.',
   }),
   overdueNudge: (taskCount: number, firstTitle?: string) => ({
     title:
       taskCount === 1 && firstTitle
-        ? `Slipped past schedule: ${firstTitle}`
-        : `${taskCount} tasks slipped past schedule`,
-    body: 'Open Cadence to mark them done or replan around your remaining energy.',
+        ? `Still open: ${firstTitle}`
+        : `${taskCount} tasks are still open`,
+    body: 'Open Cadence to mark them done or pick a new time.',
   }),
   focusOngoing: (taskTitle: string) => ({
-    title: `Focusing: ${taskTitle}`,
-    body: 'Focus timer running — tap to return to Cadence.',
+    title: `Working on: ${taskTitle}`,
+    body: 'Timer is running. Tap to return to Cadence.',
   }),
   focusComplete: (taskTitle: string, elapsedMinutes: number) => ({
-    title: `Focus Complete: ${taskTitle}`,
-    body: `${elapsedMinutes} min logged. Mark Done or Partly Done when ready.`,
+    title: `Time is up: ${taskTitle}`,
+    body: `${elapsedMinutes} min logged. Mark done when you are ready.`,
   }),
 } as const;

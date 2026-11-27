@@ -220,9 +220,9 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
 
   const quickTimePresets = useMemo(
     () => [
-      { label: `Peak (${phases.morningPeakFocus.start})`, time: phases.morningPeakFocus.start },
-      { label: `Slump (${phases.postprandialDip.start})`, time: phases.postprandialDip.start },
-      { label: `2nd Wind (${phases.afternoonPeak.start})`, time: phases.afternoonPeak.start },
+      { label: `Best focus (${phases.morningPeakFocus.start})`, time: phases.morningPeakFocus.start },
+      { label: `Low energy (${phases.postprandialDip.start})`, time: phases.postprandialDip.start },
+      { label: `Second boost (${phases.afternoonPeak.start})`, time: phases.afternoonPeak.start },
     ],
     [phases]
   );
@@ -539,14 +539,18 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
             {/* 5b. Energy Demand, Project & Labels */}
             <View style={styles.section}>
               <Text style={[styles.fieldLabel, { color: theme.secondaryText, fontFamily: FONTS.urbanistSemiBold }]}>
-                ENERGY DEMAND
+                How draining is it?
               </Text>
               <View style={styles.priorityRow}>
                 {(['low', 'medium', 'high'] as const).map((level) => {
                   const isSelected = requiredEnergy === level;
+                  const levelLabel = level === 'low' ? 'Light' : level === 'high' ? 'Heavy' : 'Medium';
                   return (
                     <TouchableOpacity
                       key={level}
+                      accessibilityRole="radio"
+                      accessibilityState={{ selected: isSelected }}
+                      accessibilityLabel={`${levelLabel} effort`}
                       style={[
                         styles.priorityBtn,
                         {
@@ -563,11 +567,10 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
                           {
                             color: isSelected ? '#0A0B0D' : theme.secondaryText,
                             fontFamily: isSelected ? FONTS.urbanistBold : FONTS.urbanistMedium,
-                            textTransform: 'capitalize',
                           },
                         ]}
                       >
-                        {level}
+                        {levelLabel}
                       </Text>
                     </TouchableOpacity>
                   );
@@ -721,13 +724,11 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
                 <View style={styles.aiCardLeft}>
                   <View style={styles.aiTagBadge}>
                     <Text style={styles.aiTagText}>
-                      {activeBestSlot.source === 'ai'
-                        ? '✨ CADENCE AI CHRONOBIOLOGY'
-                        : '🧭 CIRCADIAN ENGINE (OFFLINE)'}
+                      {activeBestSlot.source === 'ai' ? 'Suggested for you' : 'Suggested time'}
                     </Text>
                   </View>
                   <Text style={[styles.aiCardTitle, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
-                    {customTime ? 'Custom Selected Time' : 'Best Slot Today'}
+                    {customTime ? 'Selected time' : 'Suggested time'}
                   </Text>
                 </View>
 
@@ -742,9 +743,9 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
 
               <Text style={[styles.aiReasonText, { color: theme.secondaryText, fontFamily: FONTS.urbanistRegular }]}>
                 {isAiFetching
-                  ? 'Consulting Cadence AI chronobiology engine...'
+                  ? 'Finding better times for your tasks...'
                   : customTime
-                    ? `Manually scheduled at ${formatTimeForDisplay(customTime)}`
+                    ? `Planned for ${formatTimeForDisplay(customTime)}`
                     : activeBestSlot.reason}
               </Text>
 

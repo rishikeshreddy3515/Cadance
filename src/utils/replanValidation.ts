@@ -311,7 +311,7 @@ export function getScheduleSlipStatus(
     isBehind: true,
     reasonText:
       roundedLate > 0
-        ? `Schedule running ${roundedLate} min behind`
-        : `${overdueCount} overdue task${overdueCount > 1 ? 's' : ''} ready to move`,
+        ? `Past planned time by ${roundedLate} min`
+        : `${overdueCount} task${overdueCount > 1 ? 's' : ''} ready for a new time`,
   };
 }

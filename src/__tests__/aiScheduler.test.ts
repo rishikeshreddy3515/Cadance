@@ -91,7 +91,7 @@ test('AIScheduler: computeLocalBestSlot places deep work into morning peak windo
   );
   assert.equal(result.suggested_end_time, addMinutesToTime(result.suggested_start_time, 45));
   assert.equal(result.source, 'offline');
-  assert.ok(result.reason.includes('inside peak'));
+  assert.ok(result.reason.includes('best focus time'));
 });
 
 test('AIScheduler: computeLocalBestSlot places administration tasks into post-lunch slump', () => {
@@ -112,7 +112,7 @@ test('AIScheduler: computeLocalBestSlot places administration tasks into post-lu
   );
   assert.equal(result.suggested_end_time, addMinutesToTime(result.suggested_start_time, 30));
   assert.equal(result.source, 'offline');
-  assert.ok(result.reason.includes('low energy slump'));
+  assert.ok(result.reason.includes('low-energy time'));
 });
 
 test('AIScheduler: computeLocalBestSlot places creative work into second-wind peak', () => {
@@ -130,7 +130,7 @@ test('AIScheduler: computeLocalBestSlot places creative work into second-wind pe
   assert.equal(result.suggested_start_time, '16:30');
   assert.equal(result.suggested_end_time, '17:30');
   assert.equal(result.source, 'offline');
-  assert.ok(result.reason.includes('second-wind peak'));
+  assert.ok(result.reason.includes('creative work'));
 });
 
 test('AIScheduler: computeLocalReplan generates non-overlapping shifted task proposals with clear indicators', () => {

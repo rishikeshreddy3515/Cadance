@@ -96,7 +96,7 @@ Return strictly JSON matching:
 {
   "suggested_start_time": "HH:MM",
   "suggested_end_time": "HH:MM",
-  "reason": "short explanation citing biological window (e.g. inside peak focus)"
+  "reason": "short plain-language reason why this time fits"
 }`;
 }
 
@@ -116,30 +116,30 @@ function buildReplanPrompt(payload: z.infer<typeof ReplanRequestSchema>): string
     )
     .join("\n");
 
-  return `The user experienced a schedule overrun:
-Reason: <user_data>${safeTrigger}</user_data> (${overdueMinutes} minutes over).
+  return `The user wants to reschedule remaining tasks (${overdueMinutes} minutes later):
+Reason: <user_data>${safeTrigger}</user_data>.
 
-Circadian Windows:
+Energy windows:
 - Wake: ${derivedRoutine.wakeTime}, Bedtime: ${derivedRoutine.sleepTime}
-- Morning Peak: ${derivedRoutine.morningPeak.start} - ${derivedRoutine.morningPeak.end}
-- Slump: ${derivedRoutine.slump.start} - ${derivedRoutine.slump.end}
-- Second Wind: ${derivedRoutine.secondWind.start} - ${derivedRoutine.secondWind.end}
+- Best focus time: ${derivedRoutine.morningPeak.start} - ${derivedRoutine.morningPeak.end}
+- Low-energy time: ${derivedRoutine.slump.start} - ${derivedRoutine.slump.end}
+- Second boost: ${derivedRoutine.secondWind.start} - ${derivedRoutine.secondWind.end}
 
 Remaining Tasks:
 ${taskLines}
 
-Replan remaining tasks by shifting them into appropriate circadian windows without overlapping.
+Reschedule remaining tasks into good energy windows without overlapping.
 Return strictly JSON matching:
 {
-  "headline": "concise overrun summary",
-  "overdueText": "${overdueMinutes} min over",
+  "headline": "short plain summary",
+  "overdueText": "shifted ${overdueMinutes} min",
   "suggested_changes": [
     {
       "taskId": "task id",
       "title": "task title",
       "originalStartTime": "HH:MM",
       "newStartTime": "HH:MM",
-      "reason": "chronobiological reason for shift",
+      "reason": "short plain-language reason why this time fits",
       "category": "category",
       "indicator": "peak" | "slump" | "meal" | "caffeineCutoff" | "secondWind"
     }
@@ -164,11 +164,11 @@ function buildAskPrompt(payload: z.infer<typeof AskRequestSchema>): string {
   return `Determine the scheduling intent for the following user query:
 User Query: <user_data>${safePrompt}</user_data>
 
-Circadian Windows:
+Energy windows:
 - Wake: ${derivedRoutine.wakeTime}, Bedtime: ${derivedRoutine.sleepTime}
-- Peak: ${derivedRoutine.morningPeak.start} - ${derivedRoutine.morningPeak.end}
-- Slump: ${derivedRoutine.slump.start} - ${derivedRoutine.slump.end}
-- Second Wind: ${derivedRoutine.secondWind.start} - ${derivedRoutine.secondWind.end}
+- Best focus time: ${derivedRoutine.morningPeak.start} - ${derivedRoutine.morningPeak.end}
+- Low-energy time: ${derivedRoutine.slump.start} - ${derivedRoutine.slump.end}
+- Second boost: ${derivedRoutine.secondWind.start} - ${derivedRoutine.secondWind.end}
 
 Current Tasks:
 ${taskLines}
@@ -177,7 +177,7 @@ Return strictly JSON matching ONE of:
 1. Schedule a task:
 {
   "actionType": "CREATE_TASK",
-  "message": "Confirmation text",
+  "message": "Plain confirmation text",
   "createTaskData": {
     "title": "title",
     "durationMinutes": 45,
@@ -189,19 +189,19 @@ Return strictly JSON matching ONE of:
 2. Reschedule/delay tasks:
 {
   "actionType": "RESCHEDULE_TASK",
-  "message": "Confirmation text",
+  "message": "Plain confirmation text",
   "rescheduleData": { "taskQuery": "keyword", "shiftMinutes": 30 }
 }
-3. Replan:
+3. Reschedule my day:
 {
   "actionType": "REPLAN",
-  "message": "Opening Cadence Replan",
+  "message": "Opening Reschedule my day",
   "replanReason": "reason string"
 }
 4. General advice:
 {
   "actionType": "GENERAL_ADVICE",
-  "message": "Circadian guidance response"
+  "message": "Helpful plain-language energy and schedule guidance"
 }`;
 }
 

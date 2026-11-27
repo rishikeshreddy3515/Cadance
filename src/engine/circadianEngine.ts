@@ -532,32 +532,32 @@ export function getCircadianStatusBanner(
   switch (ev.phaseKey) {
     case 'peak':
       return {
-        badge: 'In your peak',
-        sub: `Until ${phases.morningPeakFocus.end} · best for deep work`,
+        badge: 'Best focus time',
+        sub: `Until ${phases.morningPeakFocus.end} · good for hard work`,
         phaseKey: ev.phaseKey,
         score: ev.boostedScore,
         color: ev.color,
       };
     case 'cortisol':
       return {
-        badge: 'Morning ramp',
-        sub: `Peak focus opens at ${phases.morningPeakFocus.start} · hydrate & get light`,
+        badge: 'Morning warmup',
+        sub: `Best focus opens at ${phases.morningPeakFocus.start}`,
         phaseKey: ev.phaseKey,
         score: ev.boostedScore,
         color: ev.color,
       };
     case 'slump':
       return {
-        badge: 'Energy slump',
-        sub: `Until ${phases.postprandialDip.end} · admin, rest or a walk`,
+        badge: 'Low-energy time',
+        sub: `Until ${phases.postprandialDip.end} · lighter tasks or a break`,
         phaseKey: ev.phaseKey,
         score: ev.boostedScore,
         color: ev.color,
       };
     case 'second_wind':
       return {
-        badge: 'Second wind',
-        sub: `Active until ${phases.afternoonPeak.end} · creative flow & workouts`,
+        badge: 'Second boost',
+        sub: `Active until ${phases.afternoonPeak.end} · creative work & movement`,
         phaseKey: ev.phaseKey,
         score: ev.boostedScore,
         color: ev.color,
@@ -565,7 +565,7 @@ export function getCircadianStatusBanner(
     case 'wind_down':
       return {
         badge: 'Wind-down',
-        sub: `Dim screens · prepare for sleep at ${decimalHourToTime(w.sleepHour)}`,
+        sub: `Prepare for sleep at ${decimalHourToTime(w.sleepHour)}`,
         phaseKey: ev.phaseKey,
         score: ev.boostedScore,
         color: ev.color,
@@ -573,7 +573,7 @@ export function getCircadianStatusBanner(
     case 'sleep':
       return {
         badge: 'Rest window',
-        sub: `Recovery mode until ${decimalHourToTime(w.wakeHour)} wake`,
+        sub: `Rest hours until ${decimalHourToTime(w.wakeHour)} wake`,
         phaseKey: ev.phaseKey,
         score: ev.boostedScore,
         color: ev.color,
@@ -582,10 +582,10 @@ export function getCircadianStatusBanner(
       // Determine next transition target cleanly
       const nextTarget =
         hoursForward(hour, w.peakStart) < hoursForward(hour, w.slumpStart)
-          ? `Peak focus opens at ${phases.morningPeakFocus.start}`
-          : `Next slump at ${phases.postprandialDip.start} · execution mode`;
+          ? `Best focus opens at ${phases.morningPeakFocus.start}`
+          : `Low-energy time at ${phases.postprandialDip.start}`;
       return {
-        badge: 'Steady flow',
+        badge: 'Steady energy',
         sub: nextTarget,
         phaseKey: ev.phaseKey,
         score: ev.boostedScore,
@@ -667,7 +667,7 @@ function scoreSlotForActivity(
   const startInSecond = isHourInWindow(startHour, w.secondWindStart, w.secondWindEnd);
 
   let score = 0;
-  let reason = 'aligned with circadian curve';
+  let reason = 'fits your daily energy curve';
   let indicator: 'peak' | 'slump' | 'meal' | 'secondWind' = 'peak';
 
   switch (category) {
@@ -675,9 +675,9 @@ function scoreSlotForActivity(
     case 'learning': {
       score = (inPeak ? 120 : inSecond ? 95 : 55) + evalMid.boostedScore * 0.25 - (inSlump ? 25 : 0);
       reason = inPeak
-        ? `inside peak focus (${evalMid.boostedScore}% energy)`
+        ? `during your best focus time (${evalMid.boostedScore}% energy)`
         : inSecond
-        ? `second-wind peak cognitive window (${evalMid.boostedScore}% energy)`
+        ? `during your second boost (${evalMid.boostedScore}% energy)`
         : `highest available energy slot (${evalMid.boostedScore}%)`;
       indicator = inSecond ? 'secondWind' : 'peak';
       break;
@@ -685,32 +685,31 @@ function scoreSlotForActivity(
     case 'creative_work': {
       score = (inSecond ? 120 : inPeak ? 95 : 60) + (startInSecond ? 3 : 0) + evalMid.boostedScore * 0.2;
       reason = inSecond
-        ? `second-wind peak creative flow (${evalMid.boostedScore}%)`
+        ? `great time for creative work (${evalMid.boostedScore}%)`
         : inPeak
-        ? `inside peak creative block (${evalMid.boostedScore}%)`
-        : `balanced creative window (${evalMid.boostedScore}%)`;
+        ? `inside best focus time (${evalMid.boostedScore}%)`
+        : `steady creative slot (${evalMid.boostedScore}%)`;
       indicator = inSecond ? 'secondWind' : 'peak';
       break;
     }
     case 'exercise': {
       const distFromBodyTempPeak = Math.abs(midHour - 17.5);
       score = 100 - distFromBodyTempPeak * 12 + (inSecond ? 20 : 0) + evalMid.boostedScore * 0.3;
-      reason = 'late-afternoon peak strength & body temperature';
+      reason = 'late-afternoon energy for movement';
       indicator = 'secondWind';
       break;
     }
     case 'administration': {
-      // Protect peaks for deep work: prefer slump or moderate energy windows
       score = (inSlump ? 120 : 60) + (100 - evalMid.baselineScore) * 0.25 - (inPeak ? 35 : 0);
       reason = inSlump
-        ? 'low energy slump · protects peak focus'
-        : 'steady execution slot preserving peak hours';
+        ? 'lighter work during your low-energy time'
+        : 'steady slot keeping best focus free';
       indicator = 'slump';
       break;
     }
     case 'recovery': {
       score = (inSlump ? 115 : inWindDown ? 85 : 50) + (100 - evalMid.baselineScore) * 0.2;
-      reason = inSlump ? 'recovery recharge during circadian dip' : 'restorative recovery window';
+      reason = inSlump ? 'good break during low-energy time' : 'restful break';
       indicator = 'slump';
       break;
     }
@@ -718,14 +717,14 @@ function scoreSlotForActivity(
       const lunchCenter = (w.wakeHour + 5.75) % 24;
       const distLunch = Math.abs(midHour - lunchCenter);
       score = 110 - distLunch * 18;
-      reason = 'metabolic window before afternoon dip';
+      reason = 'good midday meal break';
       indicator = 'meal';
       break;
     }
     case 'personal':
     default: {
       score = 70 + (inWindDown || midHour >= 17.5 ? 25 : 0) - (inPeak ? 20 : 0);
-      reason = 'post-work personal window leaving peak unobstructed';
+      reason = 'personal time outside focus hours';
       indicator = 'secondWind';
       break;
     }

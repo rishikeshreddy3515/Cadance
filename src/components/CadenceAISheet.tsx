@@ -213,7 +213,7 @@ export const CadenceAISheet: React.FC<CadenceAISheetProps> = ({
                         { color: isDark ? '#7FE4D1' : theme.primaryOlive, fontFamily: FONTS.urbanistBold },
                       ]}
                     >
-                      ✨ Cadence AI
+                      Cadence
                     </Text>
                   </View>
 
@@ -229,18 +229,18 @@ export const CadenceAISheet: React.FC<CadenceAISheetProps> = ({
                 </View>
 
                 <Text style={[styles.modalTitle, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
-                  How can I shape your rhythm?
+                  How can I help with your schedule?
                 </Text>
 
                 <Text style={[styles.modalSubtitle, { color: theme.secondaryText, fontFamily: FONTS.urbanistRegular }]}>
-                  Schedule tasks, buffer meeting slips, or optimize around biological energy dips.
+                  Add a task, move things around, or reschedule your day around your energy.
                 </Text>
 
                 {isLoading && (
                   <View style={styles.loadingRow}>
                     <ActivityIndicator size="small" color={theme.primaryOlive} />
                     <Text style={[styles.loadingText, { color: theme.secondaryText, fontFamily: FONTS.urbanistMedium }]}>
-                      Consulting Cadence AI chronobiology model...
+                      Finding better times for your tasks...
                     </Text>
                   </View>
                 )}
@@ -253,7 +253,7 @@ export const CadenceAISheet: React.FC<CadenceAISheetProps> = ({
                     ]}
                   >
                     <Text style={[styles.responseBadge, { color: '#10B981', fontFamily: FONTS.urbanistBold }]}>
-                      ✓ SCHEDULE UPDATED
+                      Schedule updated
                     </Text>
                     <Text style={[styles.responseText, { color: theme.text, fontFamily: FONTS.urbanistMedium }]}>
                       {actionAppliedMsg}
@@ -274,7 +274,7 @@ export const CadenceAISheet: React.FC<CadenceAISheetProps> = ({
                     <View style={styles.responseHeaderRow}>
                       <Text style={[styles.responseBadge, { color: theme.primaryOlive, fontFamily: FONTS.urbanistBold }]}>
                         {aiResult.actionType.replace('_', ' ')}
-                        {aiResult.source === 'offline' ? ' · OFFLINE ENGINE' : ''}
+                        {aiResult.source === 'offline' ? ' · Suggested time' : ''}
                       </Text>
                     </View>
                     <Text style={[styles.responseText, { color: theme.text, fontFamily: FONTS.urbanistMedium }]}>
@@ -293,7 +293,7 @@ export const CadenceAISheet: React.FC<CadenceAISheetProps> = ({
                             <ActivityIndicator size="small" color="#0A0B0D" />
                           ) : (
                             <Text style={[styles.confirmBtnText, { fontFamily: FONTS.urbanistBold }]}>
-                              {aiResult.actionType === 'CREATE_TASK' ? '✓ Confirm & Schedule' : '✓ Apply Shift'}
+                              {aiResult.actionType === 'CREATE_TASK' ? 'Confirm and schedule' : 'Move task'}
                             </Text>
                           )}
                         </TouchableOpacity>

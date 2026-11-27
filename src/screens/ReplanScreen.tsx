@@ -177,7 +177,7 @@ export const ReplanScreen: React.FC<ReplanScreenProps> = ({
           </TouchableOpacity>
 
           <Text style={[styles.navTitle, { color: theme.text, fontFamily: FONTS.urbanistRegular }]}>
-            Replan
+            Reschedule my day
           </Text>
 
           <View style={styles.navCirclePlaceholder} />
@@ -214,12 +214,12 @@ export const ReplanScreen: React.FC<ReplanScreenProps> = ({
                   },
                 ]}
               >
-                {slipStatus.isBehind ? 'Running behind' : 'Schedule preview'} ·{' '}
+                {slipStatus.isBehind ? 'Ready to reschedule' : 'Schedule preview'} ·{' '}
                 {replanData?.source === 'ai'
                   ? 'Cadence AI'
                   : replanData?.isOffline
                     ? 'Offline schedule'
-                    : 'Suggested times'}
+                    : 'Suggested time'}
               </Text>
               <Text
                 style={[

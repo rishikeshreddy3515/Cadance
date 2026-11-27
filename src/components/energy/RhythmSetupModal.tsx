@@ -103,22 +103,22 @@ const RhythmSetupModalContent: React.FC<{
     {
       key: 'EARLY_BIRD',
       icon: '🌅',
-      title: 'Morning Lark',
-      desc: 'Wake up naturally early; peak mental focus happens 2–4 hours after sunrise.',
+      title: 'Morning',
+      desc: 'Best focus comes a couple of hours after waking up.',
       peak: `${formatTimeForDisplay('08:30')} – ${formatTimeForDisplay('11:00')}`,
     },
     {
       key: 'MODERATE',
       icon: '☀️',
-      title: 'Intermediate',
-      desc: 'Standard balanced diurnal cycle; peak mental focus mid-morning into midday.',
+      title: 'Midday',
+      desc: 'Best focus sits mid-morning through early afternoon.',
       peak: `${formatTimeForDisplay('09:00')} – ${formatTimeForDisplay('12:00')}`,
     },
     {
       key: 'NIGHT_OWL',
       icon: '🌙',
-      title: 'Night Owl',
-      desc: 'Later rise & sleep times; second wind and primary focus surge in afternoon/evening.',
+      title: 'Evening',
+      desc: 'Later wake and bedtime with strongest focus in the afternoon and evening.',
       peak: `${formatTimeForDisplay('13:00')} – ${formatTimeForDisplay('17:00')}`,
     },
   ];
@@ -206,10 +206,10 @@ const RhythmSetupModalContent: React.FC<{
           <View style={styles.headerRow}>
             <View>
               <Text style={[styles.badgeText, { color: theme.primaryOlive, fontFamily: FONTS.urbanistBold }]}>
-                CIRCADIAN PERSONALIZATION
+                Your daily energy
               </Text>
               <Text style={[styles.modalTitle, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
-                Your Sleeping Habits & Routine
+                Customize your day
               </Text>
             </View>
 
@@ -224,7 +224,7 @@ const RhythmSetupModalContent: React.FC<{
 
           <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
             <Text style={[styles.introText, { color: theme.secondaryText, fontFamily: FONTS.urbanistRegular }]}>
-              CADENCE uses your natural biological rhythm to schedule deep work in peak cognitive windows and administrative work in energy dips.
+              Cadence schedules hard work when your energy is high and saves lighter tasks for lower-energy hours.
             </Text>
 
             <View style={styles.questionSection}>
@@ -315,7 +315,7 @@ const RhythmSetupModalContent: React.FC<{
               <View style={{ gap: 12 }}>
                 <View>
                   <Text style={[styles.chronoDesc, { color: theme.secondaryText, marginBottom: 6, fontFamily: FONTS.urbanistSemiBold }]}>
-                    Peak focus
+                    Best focus time
                   </Text>
                   <View style={{ flexDirection: 'row', gap: 10 }}>
                     <View style={{ flex: 1 }}>
@@ -350,7 +350,7 @@ const RhythmSetupModalContent: React.FC<{
 
                 <View>
                   <Text style={[styles.chronoDesc, { color: theme.secondaryText, marginBottom: 6, fontFamily: FONTS.urbanistSemiBold }]}>
-                    Afternoon energy dip
+                    Low-energy time
                   </Text>
                   <View style={{ flexDirection: 'row', gap: 10 }}>
                     <View style={{ flex: 1 }}>
@@ -385,7 +385,7 @@ const RhythmSetupModalContent: React.FC<{
 
                 <View>
                   <Text style={[styles.chronoDesc, { color: theme.secondaryText, marginBottom: 6, fontFamily: FONTS.urbanistSemiBold }]}>
-                    Evening second boost
+                    Second boost
                   </Text>
                   <View style={{ flexDirection: 'row', gap: 10 }}>
                     <View style={{ flex: 1 }}>
@@ -458,7 +458,7 @@ const RhythmSetupModalContent: React.FC<{
             ) : null}
             <TouchableOpacity
               accessibilityRole="button"
-              accessibilityLabel="Save personalized rhythm"
+              accessibilityLabel="Save schedule"
               style={[styles.saveBtn, { backgroundColor: theme.primaryOlive }]}
               onPress={handleSave}
               disabled={isSaving}
@@ -468,7 +468,7 @@ const RhythmSetupModalContent: React.FC<{
                 <ActivityIndicator color="#0D130C" />
               ) : (
                 <Text style={[styles.saveBtnText, { fontFamily: FONTS.urbanistBold }]}>
-                  Save Personalized Rhythm
+                  Save schedule
                 </Text>
               )}
             </TouchableOpacity>

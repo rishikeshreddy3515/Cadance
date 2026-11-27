@@ -180,7 +180,7 @@ export const notificationScheduler = {
         identifier: `cadence-test-${Date.now()}`,
         content: {
           title: 'Cadence Notifications Ready',
-          body: 'Local task start, energy peak, and overdue reminders are working.',
+          body: 'Task, focus, and daily check-in reminders are working.',
           sound: 'default',
           data: { type: 'test', screen: 'Today' },
         },

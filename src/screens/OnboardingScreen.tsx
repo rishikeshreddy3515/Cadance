@@ -197,7 +197,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
           <View style={styles.headerBlock}>
             <View style={styles.topRow}>
               <Text style={[styles.brandLabel, { color: theme.secondaryText, fontFamily: FONTS.urbanistSemiBold }]}>
-                CADENCE · BIO-ADAPTIVE ONBOARDING
+                Set up your day
               </Text>
               {onOpenAuth && (
                 <TouchableOpacity
@@ -206,17 +206,17 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                   activeOpacity={0.8}
                 >
                   <Text style={[styles.signInPillText, { color: theme.primaryOlive, fontFamily: FONTS.urbanistBold }]}>
-                    Sign In
+                    Sign in
                   </Text>
                 </TouchableOpacity>
               )}
             </View>
 
             <Text style={[styles.heading, { color: theme.text, fontFamily: FONTS.urbanistLight }]}>
-              Personalize your rhythm
+              Set up your day
             </Text>
             <Text style={[styles.subheading, { color: theme.secondaryText, fontFamily: FONTS.urbanistRegular }]}>
-              Tell us your natural wake and sleep habits so Cadence can align tasks with your peak focus hours.
+              Cadence schedules hard work when your energy is high.
             </Text>
           </View>
 
@@ -224,13 +224,13 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
           <View style={[styles.card, { backgroundColor: theme.primarySurface, borderColor: theme.border }]}>
             <View style={styles.questionHeader}>
               <Text style={[styles.questionNumber, { color: theme.primaryOlive, fontFamily: FONTS.urbanistBold }]}>
-                QUESTION 1 OF 3
+                STEP 1 OF 3
               </Text>
               <Text style={[styles.questionTitle, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
-                Natural wake time
+                Wake time
               </Text>
               <Text style={[styles.questionDesc, { color: theme.secondaryText, fontFamily: FONTS.urbanistRegular }]}>
-                What time do you usually open your eyes and start your day?
+                What time do you usually start your day?
               </Text>
             </View>
 
@@ -278,13 +278,13 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
           <View style={[styles.card, { backgroundColor: theme.primarySurface, borderColor: theme.border }]}>
             <View style={styles.questionHeader}>
               <Text style={[styles.questionNumber, { color: theme.primaryOlive, fontFamily: FONTS.urbanistBold }]}>
-                QUESTION 3 OF 3
+                STEP 3 OF 3
               </Text>
               <Text style={[styles.questionTitle, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
-                Peak energy preference
+                When is your energy highest?
               </Text>
               <Text style={[styles.questionDesc, { color: theme.secondaryText, fontFamily: FONTS.urbanistRegular }]}>
-                When do you feel most alert, focused, and mentally energized?
+                Pick the part of the day when hard work feels easiest.
               </Text>
             </View>
 
@@ -293,20 +293,20 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                 {
                   key: 'morning' as const,
                   icon: '🌅',
-                  label: 'Morning (Early Bird)',
-                  desc: 'Sharpest focus 2 to 4.5 hours after waking. Ready to tackle deep work before lunch.',
+                  label: 'Morning',
+                  desc: 'Best focus comes a couple of hours after waking up.',
                 },
                 {
                   key: 'afternoon' as const,
                   icon: '☀️',
-                  label: 'Afternoon (Intermediate)',
-                  desc: 'Balanced diurnal rhythm. Peak cognitive stamina surges mid-morning through early afternoon.',
+                  label: 'Midday',
+                  desc: 'Best focus runs from mid-morning through early afternoon.',
                 },
                 {
                   key: 'evening' as const,
                   icon: '🌙',
-                  label: 'Evening (Night Owl)',
-                  desc: 'Slow initial morning wake-up. Mental flow and creativity peak in late afternoon and night.',
+                  label: 'Evening',
+                  desc: 'Strongest focus arrives later in the afternoon and evening.',
                 },
               ].map((item) => {
                 const isSelected = chronotypePref === item.key;
@@ -349,10 +349,10 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
             <View style={styles.previewHeaderRow}>
               <View>
                 <Text style={[styles.previewBadgeText, { color: theme.primaryOlive, fontFamily: FONTS.urbanistBold }]}>
-                  ✨ CALCULATED BIOLOGICAL INTERVALS
+                  Your daily energy
                 </Text>
                 <Text style={[styles.previewTitle, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
-                  Your Personalized Daily Rhythm
+                  Suggested daily windows
                 </Text>
               </View>
             </View>
@@ -362,7 +362,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                 <View style={styles.intervalLeft}>
                   <View style={[styles.indicatorDot, { backgroundColor: '#38BDF8' }]} />
                   <Text style={[styles.intervalLabel, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
-                    Peak Focus Window
+                    Best focus time
                   </Text>
                 </View>
                 <Text style={[styles.intervalValue, TABULAR_NUMS_STYLE, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
@@ -374,7 +374,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                 <View style={styles.intervalLeft}>
                   <View style={[styles.indicatorDot, { backgroundColor: '#F59E0B' }]} />
                   <Text style={[styles.intervalLabel, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
-                    Energy Slump Window
+                    Low-energy time
                   </Text>
                 </View>
                 <Text style={[styles.intervalValue, TABULAR_NUMS_STYLE, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
@@ -386,7 +386,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                 <View style={styles.intervalLeft}>
                   <View style={[styles.indicatorDot, { backgroundColor: '#EF4444' }]} />
                   <Text style={[styles.intervalLabel, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
-                    Caffeine Cutoff
+                    Caffeine cutoff
                   </Text>
                 </View>
                 <Text style={[styles.intervalValue, TABULAR_NUMS_STYLE, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
@@ -398,7 +398,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                 <View style={styles.intervalLeft}>
                   <View style={[styles.indicatorDot, { backgroundColor: '#34D399' }]} />
                   <Text style={[styles.intervalLabel, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
-                    Second Wind Window
+                    Second boost
                   </Text>
                 </View>
                 <Text style={[styles.intervalValue, TABULAR_NUMS_STYLE, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
@@ -445,7 +445,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
           ) : null}
           <TouchableOpacity
             accessibilityRole="button"
-            accessibilityLabel="Build my bio-adaptive schedule"
+            accessibilityLabel="Build my schedule"
             style={[styles.primaryButton, { backgroundColor: theme.primaryOlive }]}
             onPress={handleFinishOnboarding}
             disabled={isSubmitting}
@@ -455,7 +455,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
               <ActivityIndicator color="#0A0B0D" />
             ) : (
               <Text style={[styles.primaryButtonText, { fontFamily: FONTS.urbanistBold }]}>
-                Build My Bio-Adaptive Schedule →
+                Build my schedule
               </Text>
             )}
           </TouchableOpacity>
