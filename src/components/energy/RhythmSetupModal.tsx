@@ -8,8 +8,7 @@ import {
   ScrollView,
   ActivityIndicator,
 } from 'react-native';
-import { BlurView } from 'expo-blur';
-import { SafeAreaView } from '../common/SafeArea';
+import { SafeAreaProvider, useSafeInsets } from '../common/SafeArea';
 import { useTheme } from '../../theme/useTheme';
 import { FONTS } from '../../theme/typography';
 import { useEnergyStore } from '../../store/useEnergyStore';
@@ -44,7 +43,9 @@ export const RhythmSetupModal: React.FC<RhythmSetupModalProps> = ({
 }) => {
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
-      {visible ? <RhythmSetupModalContent onClose={onClose} onSaved={onSaved} /> : null}
+      <SafeAreaProvider>
+        {visible ? <RhythmSetupModalContent onClose={onClose} onSaved={onSaved} /> : null}
+      </SafeAreaProvider>
     </Modal>
   );
 };
@@ -54,6 +55,7 @@ const RhythmSetupModalContent: React.FC<{
   onSaved?: (routine: RoutineModel) => void;
 }> = ({ onClose, onSaved }) => {
   const { theme, isDark } = useTheme();
+  const insets = useSafeInsets();
   const { activeRoutineAtom, setActiveRoutine } = useEnergyStore();
 
   const [wakeTime, setWakeTime] = useState((activeRoutineAtom?.wakeTime || '06:30').slice(0, 5));
@@ -165,14 +167,16 @@ const RhythmSetupModalContent: React.FC<{
   };
 
   return (
-    <View style={styles.modalOverlay}>
-      <BlurView intensity={25} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
-
-      <SafeAreaView style={styles.safeArea}>
+    <View style={[styles.modalOverlay, { paddingTop: Math.max(insets.top, 28) }]}>
+      <View style={styles.safeArea}>
         <View
           style={[
             styles.modalCard,
-            { backgroundColor: isDark ? '#141A13' : '#FCFBF7', borderColor: theme.border },
+            {
+              backgroundColor: isDark ? '#141A13' : '#FCFBF7',
+              borderColor: theme.border,
+              paddingBottom: Math.max(insets.bottom, 20),
+            },
           ]}
         >
           <View style={styles.headerRow}>
@@ -494,7 +498,7 @@ const RhythmSetupModalContent: React.FC<{
             </TouchableOpacity>
           </View>
         </View>
-      </SafeAreaView>
+      </View>
     </View>
   );
 };

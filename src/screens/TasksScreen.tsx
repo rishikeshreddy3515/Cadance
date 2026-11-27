@@ -4,12 +4,12 @@ import {
   View,
   Text,
   TouchableOpacity,
-  SafeAreaView,
   StatusBar,
   ScrollView,
   Platform,
   Alert,
 } from 'react-native';
+import { SafeAreaView, useTabBarBottomPadding } from '../components/common/SafeArea';
 import { useTheme } from '../theme/useTheme';
 import { FONTS } from '../theme/typography';
 import { CadenceActivity, ACTIVITY_COLORS } from '../theme/colors';
@@ -37,6 +37,7 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
   onLongPressAi,
 }) => {
   const { theme, isDark, toggleTheme } = useTheme();
+  const bottomPad = useTabBarBottomPadding();
   const tasks = useTaskStore((s) => s.tasks);
   const toggleTaskCompletion = useTaskStore((s) => s.toggleTaskCompletion);
   const fetchTasks = useTaskStore((s) => s.fetchTasks);
@@ -215,7 +216,7 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
 
         <ScrollView
           style={styles.scrollView}
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={[styles.scrollContent, { paddingBottom: bottomPad }]}
           showsVerticalScrollIndicator={false}
         >
           {/* Summary Hero Card */}
@@ -466,7 +467,7 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({
 
         <CadenceTabBar
           activeTab="Tasks"
-          onSelectTab={onNavigateTab || (() => {})}
+          onSelectTab={onNavigateTab || (() => { })}
           onLongPressAi={onLongPressAi}
         />
 

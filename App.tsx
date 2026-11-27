@@ -481,7 +481,7 @@ export default function App() {
               {showReplanModal && (
                 <View style={StyleSheet.absoluteFill}>
                   <ReplanScreen
-                    slipReason={replanReason || 'Schedule running 30 min behind'}
+                    slipReason={replanReason}
                     onClose={() => {
                       setShowReplanModal(false);
                       setReplanReason(undefined);

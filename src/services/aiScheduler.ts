@@ -18,6 +18,10 @@ import {
   getLocalDateString,
   getLocalTimeParts,
 } from '../utils/timezone.ts';
+import {
+  resolveRealScheduledFromTime,
+  validateReplanOutput,
+} from '../utils/replanValidation.ts';
 
 export type { AiErrorCode };
 
@@ -58,6 +62,7 @@ export interface BestSlotResult {
   suggested_end_time?: string;
   reason: string;               // e.g. "inside peak"
   source?: 'ai' | 'offline';
+  isOffline?: boolean;
 }
 
 export interface ReplanParams {
@@ -121,6 +126,9 @@ export interface ReplanResult {
   overdueText: string;
   suggested_changes: ReplanSuggestedChange[];
   source?: 'ai' | 'offline';
+  isOffline?: boolean;
+  timedOut?: boolean;
+  fallbackNotice?: string;
 }
 
 export { addMinutesToTime };
@@ -176,6 +184,7 @@ function classifyEdgeFailure(error: any, payloadData: any): {
   code: AiErrorCode | 'INVALID_REQUEST';
   retryable: boolean;
   notice: string;
+  isOffline: boolean;
 } {
   const status = Number(error?.context?.status || error?.status || payloadData?.status || 0);
   const bodyCode = String(payloadData?.code || '');
@@ -185,47 +194,59 @@ function classifyEdgeFailure(error: any, payloadData: any): {
     return {
       code: bodyCode === 'API_QUOTA_EXCEEDED' ? 'API_QUOTA_EXCEEDED' : 'RATE_LIMIT_EXCEEDED',
       retryable: false,
-      notice: 'Daily Cadence AI quota reached · Using offline schedule',
+      isOffline: false,
+      notice: 'Daily Cadence AI quota reached · Using suggested time',
     };
   }
   if (status === 401 || bodyCode === 'UNAUTHORIZED') {
-    return { code: 'UNAUTHORIZED', retryable: false, notice: 'Using offline schedule' };
+    return { code: 'UNAUTHORIZED', retryable: false, isOffline: false, notice: 'Using suggested time' };
   }
   if (status === 400 || bodyCode === 'INVALID_REQUEST') {
-    return { code: 'INVALID_REQUEST', retryable: false, notice: 'Using offline schedule' };
+    return { code: 'INVALID_REQUEST', retryable: false, isOffline: false, notice: 'Using suggested time' };
   }
   if (msg.includes('timeout') || status === 504) {
-    return { code: 'TIMEOUT', retryable: true, notice: 'Cadence AI timed out · Using offline schedule' };
+    return { code: 'TIMEOUT', retryable: false, isOffline: false, notice: 'AI request timed out · Using suggested time' };
   }
   if (bodyCode === 'INVALID_RESPONSE') {
-    return { code: 'INVALID_RESPONSE', retryable: false, notice: 'Using offline schedule' };
+    return { code: 'INVALID_RESPONSE', retryable: false, isOffline: false, notice: 'Using suggested time' };
   }
   if (bodyCode === 'MODEL_UNAVAILABLE' || status === 503) {
-    return { code: 'MODEL_UNAVAILABLE', retryable: true, notice: 'Cadence AI unavailable · Using offline schedule' };
+    return { code: 'MODEL_UNAVAILABLE', retryable: true, isOffline: false, notice: 'Cadence AI busy · Using suggested time' };
   }
-  return { code: 'NETWORK_FAILURE', retryable: true, notice: 'Cadence AI unreachable · Using offline schedule' };
+  return { code: 'NETWORK_FAILURE', retryable: true, isOffline: true, notice: 'Offline — using local schedule' };
 }
+
+let aiQuotaCooldownUntil = 0;
 
 /**
  * Invokes the secure Supabase Edge Function 'ai-schedule' with timeout and single backoff retry.
- * Validates outbound payload and distinguishes 401/429 (non-retryable) from transient network errors.
+ * Validates outbound payload and distinguishes 401/429/timeout (non-retryable) from transient network errors.
  */
 export async function invokeAiScheduleEdgeFunctionDetailed<T>(
   payload: Record<string, any>,
   maxRetries = 1,
-  timeoutMs = 12000,
+  timeoutMs = 20000,
   injectedClient?: any
-): Promise<EdgeInvokeResult<T>> {
+): Promise<EdgeInvokeResult<T> & { isOffline?: boolean }> {
   const requestCheck = RequestPayloadSchema.safeParse(payload);
   if (!requestCheck.success) {
-    return { data: null, errorCode: 'INVALID_REQUEST', notice: 'Using offline schedule' };
+    return { data: null, errorCode: 'INVALID_REQUEST', notice: 'Using suggested time', isOffline: false };
+  }
+
+  if (!injectedClient && Date.now() < aiQuotaCooldownUntil) {
+    return {
+      data: null,
+      errorCode: 'RATE_LIMIT_EXCEEDED',
+      notice: 'Daily Cadence AI quota reached · Using suggested time',
+      isOffline: false,
+    };
   }
 
   const mod = injectedClient
     ? { supabase: injectedClient, isSupabaseConfigured: () => true }
     : await getSupabase();
   if (!mod || !mod.isSupabaseConfigured || !mod.isSupabaseConfigured()) {
-    return { data: null, errorCode: 'UNAUTHORIZED', notice: 'Using offline schedule' };
+    return { data: null, errorCode: 'UNAUTHORIZED', notice: 'Using suggested time', isOffline: false };
   }
   const { supabase } = mod;
 
@@ -239,18 +260,19 @@ export async function invokeAiScheduleEdgeFunctionDetailed<T>(
       session.user?.id === 'guest-user-12345' ||
       (session.user as any)?.is_anonymous
     ) {
-      return { data: null, errorCode: 'UNAUTHORIZED', notice: 'Using offline schedule' };
+      return { data: null, errorCode: 'UNAUTHORIZED', notice: 'Using suggested time', isOffline: false };
     }
   } catch {
-    return { data: null, errorCode: 'UNAUTHORIZED', notice: 'Using offline schedule' };
+    return { data: null, errorCode: 'UNAUTHORIZED', notice: 'Using suggested time', isOffline: false };
   }
 
   let lastCode: AiErrorCode | 'INVALID_REQUEST' = 'NETWORK_FAILURE';
-  let lastNotice = 'Using offline schedule';
+  let lastNotice = 'Using suggested time';
+  let lastOffline = false;
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    let timer: any;
     try {
-      let timer: any;
       const timeoutPromise = new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new Error('AI_FUNCTION_TIMEOUT')), timeoutMs);
       });
@@ -260,50 +282,59 @@ export async function invokeAiScheduleEdgeFunctionDetailed<T>(
       });
 
       const res = await Promise.race([invokePromise, timeoutPromise]);
-      clearTimeout(timer);
 
       if (res.error || res.data?.success === false) {
         const failure = classifyEdgeFailure(res.error, res.data);
         lastCode = failure.code;
         lastNotice = failure.notice;
+        lastOffline = failure.isOffline;
+        if (!injectedClient && (failure.code === 'RATE_LIMIT_EXCEEDED' || failure.code === 'API_QUOTA_EXCEEDED')) {
+          aiQuotaCooldownUntil = Date.now() + 60_000;
+        }
         if (typeof __DEV__ !== 'undefined' && __DEV__) {
-          console.warn(`[aiScheduler] Edge function ${failure.code} (attempt ${attempt + 1})`);
+          console.info(`[aiScheduler] Fallback (${failure.code}, attempt ${attempt + 1})`);
         }
         if (failure.retryable && attempt < maxRetries) {
           await new Promise((resolve) => setTimeout(resolve, 1000 * Math.pow(2, attempt)));
           continue;
         }
-        return { data: null, errorCode: lastCode, notice: lastNotice };
+        return { data: null, errorCode: lastCode, notice: lastNotice, isOffline: lastOffline };
       }
 
       const responseData = res.data;
       if (responseData?.success && responseData?.data) {
-        return { data: responseData.data as T };
+        return { data: responseData.data as T, isOffline: false };
       }
 
-      return { data: null, errorCode: 'INVALID_RESPONSE', notice: 'Using offline schedule' };
+      return { data: null, errorCode: 'INVALID_RESPONSE', notice: 'Using suggested time', isOffline: false };
     } catch (err: any) {
       const failure = classifyEdgeFailure(err, null);
       lastCode = failure.code;
       lastNotice = failure.notice;
+      lastOffline = failure.isOffline;
+      if (!injectedClient && (failure.code === 'RATE_LIMIT_EXCEEDED' || failure.code === 'API_QUOTA_EXCEEDED')) {
+        aiQuotaCooldownUntil = Date.now() + 60_000;
+      }
       if (typeof __DEV__ !== 'undefined' && __DEV__) {
-        console.warn(`[aiScheduler] Invocation ${failure.code} (attempt ${attempt + 1})`);
+        console.info(`[aiScheduler] Fallback (${failure.code}, attempt ${attempt + 1})`);
       }
       if (failure.retryable && attempt < maxRetries) {
         await new Promise((resolve) => setTimeout(resolve, 1000 * Math.pow(2, attempt)));
         continue;
       }
-      return { data: null, errorCode: lastCode, notice: lastNotice };
+      return { data: null, errorCode: lastCode, notice: lastNotice, isOffline: lastOffline };
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
 
-  return { data: null, errorCode: lastCode, notice: lastNotice };
+  return { data: null, errorCode: lastCode, notice: lastNotice, isOffline: lastOffline };
 }
 
 export async function invokeAiScheduleEdgeFunction<T>(
   payload: Record<string, any>,
   maxRetries = 1,
-  timeoutMs = 12000,
+  timeoutMs = 20000,
   injectedClient?: any
 ): Promise<T | null> {
   const res = await invokeAiScheduleEdgeFunctionDetailed<T>(payload, maxRetries, timeoutMs, injectedClient);
@@ -324,7 +355,7 @@ export function emitAiNotice(message: string): void {
   for (const listener of aiNoticeListeners) {
     try {
       listener(message);
-    } catch {}
+    } catch { }
   }
 }
 
@@ -333,7 +364,7 @@ export function emitAiNotice(message: string): void {
  */
 export function computeLocalBestSlot(
   params: BestSlotParams,
-  noticeMessage = 'Using offline schedule'
+  noticeMessage = 'Using suggested time'
 ): BestSlotResult {
   const timeZone = params.timeZone || getDeviceTimezone();
   const currentDate = params.currentDate || getLocalDateString(new Date(), timeZone);
@@ -367,7 +398,7 @@ export function computeLocalBestSlot(
  */
 export function computeLocalReplan(
   params: ReplanParams,
-  noticeMessage = 'Using offline schedule'
+  noticeMessage = 'Using suggested time'
 ): ReplanResult {
   const timeZone = params.timeZone || getDeviceTimezone();
   const now = new Date();
@@ -471,21 +502,66 @@ export const aiScheduler = {
       remainingSchedule: sanitizedSchedule,
     };
 
-    const edgeRes = await invokeAiScheduleEdgeFunctionDetailed<ReplanResult>(payload);
+    const edgeRes = await invokeAiScheduleEdgeFunctionDetailed<ReplanResult>(payload, 1, 20000);
     if (seq !== actionRequestSeq.replan) {
       return computeLocalReplan({ ...params, currentDate, timeZone });
     }
     if (edgeRes.data) {
       const checked = ReplanOutputSchema.safeParse(edgeRes.data);
-      if (checked.success && checked.data.suggested_changes.length > 0) {
-        return {
-          ...(checked.data as ReplanResult),
-          source: 'ai',
-        };
+      if (checked.success) {
+        const validation = validateReplanOutput(checked.data.suggested_changes, {
+          remainingSchedule: params.remainingSchedule,
+          routine: params.routine,
+          lockedEvents: params.lockedEvents,
+          timeZone,
+          currentDate,
+        });
+
+        if (validation.valid && validation.changes.length > 0) {
+          return {
+            ...(checked.data as ReplanResult),
+            suggested_changes: validation.changes.map((c) => ({
+              ...c,
+              category: c.category as CadenceActivity | undefined,
+            })),
+            source: 'ai',
+            isOffline: false,
+            timedOut: false,
+          };
+        }
+
+        if (!validation.valid && params.remainingSchedule.length > 0) {
+          const fallback = computeLocalReplan({ ...params, currentDate, timeZone });
+          return {
+            ...fallback,
+            suggested_changes: fallback.suggested_changes.map((c) => {
+              const src = params.remainingSchedule.find(
+                (t) => (c.taskId && t.id === c.taskId) || t.title.toLowerCase() === c.title.toLowerCase()
+              );
+              return src ? { ...c, originalStartTime: resolveRealScheduledFromTime(src, timeZone) } : c;
+            }),
+            isOffline: false,
+            timedOut: false,
+            fallbackNotice: `${validation.message || 'AI suggestion had invalid times.'} Showing local schedule instead.`,
+          };
+        }
       }
     }
 
-    return computeLocalReplan({ ...params, currentDate, timeZone }, edgeRes.notice);
+    const fallback = computeLocalReplan({ ...params, currentDate, timeZone }, edgeRes.notice);
+    const timedOut = edgeRes.errorCode === 'TIMEOUT';
+    return {
+      ...fallback,
+      isOffline: Boolean(edgeRes.isOffline),
+      timedOut,
+      fallbackNotice: timedOut
+        ? 'AI took longer than 20 seconds. Showing local schedule — tap Retry to try AI again.'
+        : edgeRes.isOffline
+          ? 'No internet connection. Showing local schedule.'
+          : edgeRes.errorCode === 'RATE_LIMIT_EXCEEDED' || edgeRes.errorCode === 'API_QUOTA_EXCEEDED'
+            ? 'AI limit reached. Showing local schedule.'
+            : undefined,
+    };
   },
 
   /**
@@ -590,8 +666,8 @@ export const aiScheduler = {
       const titleGuess = lower.includes('product spec')
         ? 'Write product spec'
         : lower.includes('admin')
-        ? 'Admin batch'
-        : 'Deep work block';
+          ? 'Admin batch'
+          : 'Deep work block';
 
       return {
         source: 'offline',

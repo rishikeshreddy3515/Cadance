@@ -4,11 +4,11 @@ import {
   View,
   Text,
   TouchableOpacity,
-  SafeAreaView,
   StatusBar,
   ScrollView,
   Platform,
 } from 'react-native';
+import { SafeAreaView, useTabBarBottomPadding } from '../components/common/SafeArea';
 import { useTheme } from '../theme/useTheme';
 import { FONTS } from '../theme/typography';
 import { DotMatrixBackground } from '../components/common/DotMatrixBackground';
@@ -35,6 +35,7 @@ export const EnergyStatusScreen: React.FC<EnergyStatusScreenProps> = ({
   onLongPressAi,
 }) => {
   const { theme, isDark, toggleTheme } = useTheme();
+  const bottomPad = useTabBarBottomPadding();
   const {
     currentEnergyScoreSelector,
     circadianPhaseSelector,
@@ -138,7 +139,7 @@ export const EnergyStatusScreen: React.FC<EnergyStatusScreenProps> = ({
 
         <ScrollView
           style={styles.scrollView}
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={[styles.scrollContent, { paddingBottom: bottomPad }]}
           showsVerticalScrollIndicator={false}
         >
           {/* Sub-header row */}

@@ -9,9 +9,9 @@ import {
   KeyboardAvoidingView,
   Platform,
   ScrollView,
-  SafeAreaView,
   StatusBar,
 } from 'react-native';
+import { SafeAreaView } from '../components/common/SafeArea';
 import { useAuthStore } from '../store/useAuthStore';
 import { supabase, isSupabaseConfigured } from '../api/supabaseClient';
 import { storage, STORAGE_KEYS } from '../utils/storage';

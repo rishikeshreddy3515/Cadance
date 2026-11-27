@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import {
+  KeyboardAvoidingView,
   Modal,
   Platform,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Switch,
@@ -11,6 +11,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { ModalSafeContainer } from '../common/SafeArea';
 import { useTheme } from '../../theme/useTheme';
 import { FONTS } from '../../theme/typography';
 import { useNotificationStore } from '../../store/useNotificationStore';
@@ -72,6 +73,7 @@ export const NotificationSettingsModal: React.FC<NotificationSettingsModalProps>
     <Modal
       visible={visible}
       animationType="slide"
+      presentationStyle="fullScreen"
       onRequestClose={onClose}
       onShow={() => {
         setQuietStartDraft(settings.quietStart);
@@ -80,7 +82,11 @@ export const NotificationSettingsModal: React.FC<NotificationSettingsModalProps>
         void refreshPermissionStatus();
       }}
     >
-      <SafeAreaView style={[styles.safeArea, { backgroundColor: theme.background }]}>
+      <ModalSafeContainer backgroundColor={theme.background}>
+        <KeyboardAvoidingView
+          style={{ flex: 1 }}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        >
         <View style={[styles.header, { borderBottomColor: theme.border }]}>
           <View>
             <Text style={[styles.title, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
@@ -339,7 +345,8 @@ export const NotificationSettingsModal: React.FC<NotificationSettingsModalProps>
             Note: Reopening Cadence after a phone reboot refreshes any upcoming reminders cleared by Android OS.
           </Text>
         </ScrollView>
-      </SafeAreaView>
+        </KeyboardAvoidingView>
+      </ModalSafeContainer>
     </Modal>
   );
 };
@@ -347,7 +354,6 @@ export const NotificationSettingsModal: React.FC<NotificationSettingsModalProps>
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    paddingTop: Platform.OS === 'android' ? 12 : 0,
   },
   header: {
     flexDirection: 'row',

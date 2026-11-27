@@ -2,9 +2,9 @@ import React, { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  KeyboardAvoidingView,
   Modal,
   Platform,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
@@ -12,6 +12,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { ModalSafeContainer } from '../common/SafeArea';
 import { useTheme } from '../../theme/useTheme';
 import { FONTS } from '../../theme/typography';
 import {
@@ -213,8 +214,17 @@ export const TimetableImportModal: React.FC<TimetableImportModalProps> = ({
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
-      <SafeAreaView style={[styles.safeArea, { backgroundColor: theme.background }]}>
+    <Modal
+      visible={visible}
+      animationType="slide"
+      presentationStyle="fullScreen"
+      onRequestClose={onClose}
+    >
+      <ModalSafeContainer backgroundColor={theme.background}>
+        <KeyboardAvoidingView
+          style={{ flex: 1 }}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        >
         <View style={[styles.header, { borderBottomColor: theme.border }]}>
           <View>
             <Text style={[styles.title, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
@@ -690,7 +700,8 @@ export const TimetableImportModal: React.FC<TimetableImportModalProps> = ({
             </>
           )}
         </ScrollView>
-      </SafeAreaView>
+        </KeyboardAvoidingView>
+      </ModalSafeContainer>
     </Modal>
   );
 };
@@ -698,7 +709,6 @@ export const TimetableImportModal: React.FC<TimetableImportModalProps> = ({
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    paddingTop: Platform.OS === 'android' ? 12 : 0,
   },
   header: {
     flexDirection: 'row',

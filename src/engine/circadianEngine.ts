@@ -470,6 +470,49 @@ export function sampleEnergyWavePoints(
 /**
  * Produces human-friendly live phase status text anchored strictly to unified circadian phases.
  */
+export function getEnergyForecastSummary(
+  hour: number,
+  routine: RoutineModel,
+  boosts: BoostOption[] = [],
+  biometrics?: DailyBiometrics | null
+): string {
+  const ev = energy(hour, routine, boosts, biometrics);
+  const phases = calculateCircadianPhases(routine);
+  const w = normalizeRoutineProfile(routine);
+
+  switch (ev.phaseKey) {
+    case 'peak':
+      return `High energy until ${phases.morningPeakFocus.end}`;
+    case 'slump':
+      return `Energy is low until ${phases.postprandialDip.end}`;
+    case 'second_wind':
+      return `Energy is good until ${phases.afternoonPeak.end}`;
+    case 'cortisol':
+      return `Warming up · peak at ${phases.morningPeakFocus.start}`;
+    case 'wind_down':
+      return `Winding down · next peak tomorrow ${phases.morningPeakFocus.start}`;
+    case 'sleep':
+      return `Rest hours · wake at ${decimalHourToTime(w.wakeHour)}`;
+    default: {
+      const toPeak = hoursForward(hour, w.peakStart);
+      const toSlump = hoursForward(hour, w.slumpStart);
+      const toSecond = hoursForward(hour, w.secondWindStart);
+      const toSleep = hoursForward(hour, w.sleepHour);
+
+      if (toPeak < toSleep && toPeak <= toSlump) {
+        return `Next peak at ${phases.morningPeakFocus.start}`;
+      }
+      if (toSlump < toSleep && toSlump <= toSecond) {
+        return `Steady · low energy at ${phases.postprandialDip.start}`;
+      }
+      if (toSecond < toSleep) {
+        return `Steady until ${phases.afternoonPeak.start}`;
+      }
+      return `Next peak tomorrow ${phases.morningPeakFocus.start}`;
+    }
+  }
+}
+
 export function getCircadianStatusBanner(
   hour: number,
   routine: RoutineModel,
@@ -775,7 +818,7 @@ export function findBestSlot(params: {
     return {
       suggested_start_time: minutesToHHMM(bestCandidate.startMin),
       suggested_end_time: minutesToHHMM(bestCandidate.startMin + duration),
-      reason: `${bestCandidate.reason} · Offline schedule`,
+      reason: bestCandidate.reason,
       energyScore: bestCandidate.energyScore,
       hasConflictWarning: false,
     };
@@ -790,7 +833,7 @@ export function findBestSlot(params: {
       return {
         suggested_start_time: minutesToHHMM(startMin),
         suggested_end_time: minutesToHHMM(endMin),
-        reason: 'evening open slot (daytime full) · Offline schedule',
+        reason: 'evening open slot (daytime full)',
         energyScore: midEnergy,
         hasConflictWarning: endMin > effectiveWindowEnd,
       };
@@ -809,7 +852,7 @@ export function findBestSlot(params: {
   return {
     suggested_start_time: anchorTime,
     suggested_end_time: minutesToHHMM(anchorStartMin + duration),
-    reason: 'next open phase window (exceeds remaining hours today) · Offline schedule',
+    reason: 'next open window (exceeds remaining hours today)',
     energyScore: energy((anchorStartMin + duration / 2) / 60, routine, boosts, biometrics).boostedScore,
     hasConflictWarning: true,
   };
@@ -850,13 +893,20 @@ export function computeDeterministicReplan(params: {
     timeZone = 'UTC',
   } = params;
 
-  const shiftFloor = Math.min(22 * 60, Math.ceil((nowMinutes + Math.max(15, overdueMinutes)) / 15) * 15);
+  const w = normalizeRoutineProfile(routine);
+  const wakeMin = Math.round(w.wakeHour * 60);
+  const sleepMinRaw = Math.round(w.sleepHour * 60);
+  const latestEndMin = sleepMinRaw <= wakeMin ? 24 * 60 - 30 : Math.max(wakeMin + 60, sleepMinRaw - 30);
+  const shiftFloor = Math.max(
+    wakeMin,
+    Math.min(latestEndMin, Math.ceil((nowMinutes + Math.max(0, overdueMinutes)) / 15) * 15)
+  );
   const activeRemaining = (remainingSchedule || []).filter((t) => !t.isCompleted);
 
   if (activeRemaining.length === 0) {
     return {
       headline: triggerReason || 'Schedule updated',
-      overdueText: `${overdueMinutes || 30} min over • Offline schedule`,
+      overdueText: overdueMinutes > 0 ? `${overdueMinutes} min behind` : 'Schedule clear',
       suggested_changes: [],
     };
   }
@@ -869,7 +919,7 @@ export function computeDeterministicReplan(params: {
     const origParts = task.scheduledStartTime
       ? utcIsoToLocalParts(task.scheduledStartTime, timeZone)
       : null;
-    const origTime = origParts ? origParts.hhmm : minutesToHHMM(shiftFloor);
+    const origTime = origParts ? origParts.hhmm : 'Unscheduled';
     const dur = Math.max(15, Math.min(240, task.durationMinutes || 30));
     const cat = (task.category || 'deep_work') as CadenceActivity;
 
@@ -909,8 +959,8 @@ export function computeDeterministicReplan(params: {
   }
 
   return {
-    headline: triggerReason || 'Schedule overrun',
-    overdueText: `${overdueMinutes || 30} min over • Offline schedule`,
+    headline: triggerReason || 'Adjust remaining tasks',
+    overdueText: overdueMinutes > 0 ? `${overdueMinutes} min behind` : 'Suggested adjustments',
     suggested_changes: changes,
   };
 }

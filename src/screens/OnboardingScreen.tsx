@@ -9,7 +9,7 @@ import {
   ActivityIndicator,
   Platform,
 } from 'react-native';
-import { SafeAreaView } from '../components/common/SafeArea';
+import { SafeAreaView, useSafeInsets } from '../components/common/SafeArea';
 import { useTheme } from '../theme/useTheme';
 import { FONTS } from '../theme/typography';
 import { DotMatrixBackground } from '../components/common/DotMatrixBackground';
@@ -41,6 +41,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
   onOpenAuth,
 }) => {
   const { theme, isDark } = useTheme();
+  const insets = useSafeInsets();
   const { activeRoutineAtom, setActiveRoutine, fetchCircadianData } = useEnergyStore();
 
   const [wakeTime, setWakeTime] = useState(() =>
@@ -448,7 +449,16 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
           </View>
         </ScrollView>
 
-        <View style={styles.bottomBar}>
+        <View
+          style={[
+            styles.bottomBar,
+            {
+              backgroundColor: isDark ? '#111510' : theme.background,
+              borderTopColor: theme.border,
+              paddingBottom: Math.max(insets.bottom, 16),
+            },
+          ]}
+        >
           {submitError ? (
             <View
               accessibilityLiveRegion="polite"
@@ -505,7 +515,7 @@ const styles = StyleSheet.create({
   scrollContent: {
     paddingHorizontal: 20,
     paddingTop: 16,
-    paddingBottom: 110,
+    paddingBottom: 24,
     gap: 16,
   },
   headerBlock: { marginBottom: 8 },
@@ -573,7 +583,11 @@ const styles = StyleSheet.create({
   indicatorDot: { width: 8, height: 8, borderRadius: 4 },
   intervalLabel: { fontSize: 13 },
   intervalValue: { fontSize: 13 },
-  bottomBar: { position: 'absolute', bottom: 24, left: 20, right: 20 },
+  bottomBar: {
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    borderTopWidth: 1,
+  },
   primaryButton: {
     height: 54,
     borderRadius: 27,

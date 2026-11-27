@@ -1,15 +1,15 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   StyleSheet,
   View,
   Text,
   TouchableOpacity,
-  SafeAreaView,
   StatusBar,
   ScrollView,
   ActivityIndicator,
   Platform,
 } from 'react-native';
+import { SafeAreaView, useSafeInsets } from '../components/common/SafeArea';
 import { useTheme } from '../theme/useTheme';
 import { FONTS } from '../theme/typography';
 import { DotMatrixBackground } from '../components/common/DotMatrixBackground';
@@ -20,6 +20,7 @@ import { useTimetableStore } from '../store/useTimetableStore';
 import { aiScheduler, ReplanResult } from '../services/aiScheduler';
 import { getDeviceTimezone, getLocalTimeParts } from '../utils/timezone';
 import { expandTimetableClassesForWindow } from '../utils/timetableParser';
+import { getScheduleSlipStatus } from '../utils/replanValidation';
 
 interface ReplanScreenProps {
   onClose?: () => void;
@@ -31,36 +32,48 @@ interface ReplanScreenProps {
 export const ReplanScreen: React.FC<ReplanScreenProps> = ({
   onClose,
   onApplyReplan,
-  slipReason = 'Design review ran 30 min over',
-  overdueMinutes = 30,
+  slipReason,
+  overdueMinutes,
 }) => {
   const { theme, isDark } = useTheme();
+  const insets = useSafeInsets();
   const { tasks, scheduleTaskToTimeline } = useTaskStore();
   const { activeRoutineAtom, dailyBiometrics, selectedEnergyBoostOptionsAtom } = useEnergyStore();
   const calendarEvents = useCalendarStore((s) => s.events);
 
-  // Snapshot tasks/events at open so applying changes never re-triggers the effect
-  const tasksSnapshotRef = useRef(tasks);
-  const eventsSnapshotRef = useRef(calendarEvents);
+  const [tasksSnapshot] = useState(tasks);
+  const [eventsSnapshot] = useState(calendarEvents);
+  const slipStatus = useMemo(
+    () => getScheduleSlipStatus(tasksSnapshot, getDeviceTimezone()),
+    [tasksSnapshot]
+  );
+  const effectiveReason = slipReason || slipStatus.reasonText;
+  const effectiveOverdueMinutes =
+    typeof overdueMinutes === 'number' ? overdueMinutes : slipStatus.overdueMinutes;
 
   const [isLoading, setIsLoading] = useState(true);
   const [isApplying, setIsApplying] = useState(false);
   const [replanData, setReplanData] = useState<ReplanResult | null>(null);
+  const [retryNonce, setRetryNonce] = useState(0);
+
+  const handleRetry = useCallback(() => {
+    setIsLoading(true);
+    setRetryNonce((n) => n + 1);
+  }, []);
 
   useEffect(() => {
-    let isMounted = true;
-
-    const fetchAiReplan = async () => {
+    let cancelled = false;
+    const loadReplan = async () => {
       const timeZone = getDeviceTimezone();
       const nowParts = getLocalTimeParts(new Date(), timeZone);
-      const remaining = tasksSnapshotRef.current.filter((t) => !t.isCompleted);
+      const remaining = tasksSnapshot.filter((t) => !t.isCompleted);
       const timetableToday = expandTimetableClassesForWindow(
         useTimetableStore.getState().classes,
         nowParts.dateStr,
         nowParts.dateStr,
         timeZone
       );
-      const locked = [...eventsSnapshotRef.current, ...timetableToday]
+      const locked = [...eventsSnapshot, ...timetableToday]
         .filter((ev) => !ev.isAllDay && (ev.source === 'google_calendar' || ev.isLocked))
         .map((ev) => ({
           id: ev.id,
@@ -71,8 +84,8 @@ export const ReplanScreen: React.FC<ReplanScreenProps> = ({
 
       try {
         const result = await aiScheduler.getReplan({
-          triggerReason: slipReason,
-          overdueMinutes,
+          triggerReason: effectiveReason,
+          overdueMinutes: effectiveOverdueMinutes,
           currentDate: nowParts.dateStr,
           nowMinutes: nowParts.minutesFromMidnight,
           timeZone,
@@ -92,23 +105,31 @@ export const ReplanScreen: React.FC<ReplanScreenProps> = ({
           lockedEvents: locked,
         });
 
-        if (isMounted) {
+        if (!cancelled) {
           setReplanData(result);
           setIsLoading(false);
         }
       } catch {
-        if (isMounted) {
+        if (!cancelled) {
           setIsLoading(false);
         }
       }
     };
 
-    fetchAiReplan();
-
+    void loadReplan();
     return () => {
-      isMounted = false;
+      cancelled = true;
     };
-  }, [slipReason, overdueMinutes, activeRoutineAtom, dailyBiometrics, selectedEnergyBoostOptionsAtom]);
+  }, [
+    effectiveReason,
+    effectiveOverdueMinutes,
+    activeRoutineAtom,
+    dailyBiometrics,
+    selectedEnergyBoostOptionsAtom,
+    tasksSnapshot,
+    eventsSnapshot,
+    retryNonce,
+  ]);
 
   const handleApply = async () => {
     if (replanData && replanData.suggested_changes && replanData.suggested_changes.length > 0) {
@@ -172,15 +193,15 @@ export const ReplanScreen: React.FC<ReplanScreenProps> = ({
             style={[
               styles.alertBanner,
               {
-                backgroundColor: theme.tints.peachTint.bg,
-                borderColor: theme.indicators.caffeineCutoff,
+                backgroundColor: slipStatus.isBehind ? theme.tints.peachTint.bg : theme.primarySurface,
+                borderColor: slipStatus.isBehind ? theme.indicators.caffeineCutoff : theme.border,
               },
             ]}
           >
             <View
               style={[
                 styles.alertDot,
-                { backgroundColor: theme.indicators.caffeineCutoff },
+                { backgroundColor: slipStatus.isBehind ? theme.indicators.caffeineCutoff : theme.primaryOlive },
               ]}
             />
             <View style={styles.alertContent}>
@@ -188,12 +209,17 @@ export const ReplanScreen: React.FC<ReplanScreenProps> = ({
                 style={[
                   styles.alertLabel,
                   {
-                    color: theme.tints.peachTint.text,
+                    color: slipStatus.isBehind ? theme.tints.peachTint.text : theme.secondaryText,
                     fontFamily: FONTS.urbanistRegular,
                   },
                 ]}
               >
-                Running behind · {replanData?.source === 'ai' ? 'Cadence AI' : 'Offline schedule'}
+                {slipStatus.isBehind ? 'Running behind' : 'Schedule preview'} ·{' '}
+                {replanData?.source === 'ai'
+                  ? 'Cadence AI'
+                  : replanData?.isOffline
+                    ? 'Offline schedule'
+                    : 'Suggested times'}
               </Text>
               <Text
                 style={[
@@ -204,23 +230,70 @@ export const ReplanScreen: React.FC<ReplanScreenProps> = ({
                   },
                 ]}
               >
-                {replanData?.headline || slipReason}
+                {replanData?.headline || effectiveReason}
               </Text>
             </View>
           </View>
 
+          {!isLoading && replanData?.fallbackNotice ? (
+            <View
+              style={[
+                styles.fallbackCard,
+                { backgroundColor: theme.secondarySurface, borderColor: theme.border },
+              ]}
+            >
+              <Text style={[styles.fallbackText, { color: theme.text, fontFamily: FONTS.urbanistMedium }]}>
+                {replanData.fallbackNotice}
+              </Text>
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel="Retry AI schedule suggestion"
+                style={[styles.retryPill, { borderColor: theme.primaryOlive }]}
+                onPress={handleRetry}
+              >
+                <Text style={[styles.retryPillText, { color: theme.primaryOlive, fontFamily: FONTS.urbanistBold }]}>
+                  Retry
+                </Text>
+              </TouchableOpacity>
+            </View>
+          ) : null}
+
           <View style={styles.sectionHeader}>
             <Text style={[styles.sectionTitle, { color: theme.secondaryText, fontFamily: FONTS.urbanistMedium }]}>
-              Suggested changes
+              Suggested changes (nothing changes until you tap Apply)
             </Text>
           </View>
 
           {isLoading && (
-            <View style={styles.loadingContainer}>
-              <ActivityIndicator size="large" color={theme.primaryOlive} />
-              <Text style={[styles.loadingText, { color: theme.secondaryText, fontFamily: FONTS.urbanistMedium }]}>
-                Cadence AI is chronobiologically optimizing your schedule...
-              </Text>
+            <View style={styles.skeletonList} accessibilityLabel="Loading schedule suggestions">
+              {[0, 1, 2].map((idx) => (
+                <View
+                  key={idx}
+                  style={[
+                    styles.diffCard,
+                    { backgroundColor: theme.primarySurface, borderColor: theme.border },
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.skeletonBar,
+                      { width: idx === 1 ? '62%' : '76%', backgroundColor: theme.secondarySurface },
+                    ]}
+                  />
+                  <View
+                    style={[
+                      styles.skeletonBar,
+                      { width: '44%', height: 20, marginTop: 10, backgroundColor: theme.secondarySurface },
+                    ]}
+                  />
+                  <View
+                    style={[
+                      styles.skeletonBar,
+                      { width: '88%', marginTop: 8, backgroundColor: theme.secondarySurface },
+                    ]}
+                  />
+                </View>
+              ))}
             </View>
           )}
 
@@ -241,10 +314,10 @@ export const ReplanScreen: React.FC<ReplanScreenProps> = ({
                 change.indicator === 'peak' || change.indicator === 'secondWind'
                   ? theme.indicators.peak
                   : change.indicator === 'slump'
-                  ? theme.indicators.slump
-                  : change.indicator === 'meal'
-                  ? theme.indicators.meal
-                  : theme.indicators.caffeineCutoff;
+                    ? theme.indicators.slump
+                    : change.indicator === 'meal'
+                      ? theme.indicators.meal
+                      : theme.indicators.caffeineCutoff;
 
               return (
                 <View
@@ -281,7 +354,16 @@ export const ReplanScreen: React.FC<ReplanScreenProps> = ({
             })}
         </ScrollView>
 
-        <View style={styles.bottomBar}>
+        <View
+          style={[
+            styles.bottomBar,
+            {
+              backgroundColor: theme.background,
+              borderTopColor: theme.border,
+              paddingBottom: Math.max(insets.bottom, 16),
+            },
+          ]}
+        >
           {replanData?.suggested_changes && replanData.suggested_changes.length > 0 && (
             <TouchableOpacity
               style={[styles.applyBtn, { backgroundColor: theme.primaryOlive }]}
@@ -293,7 +375,7 @@ export const ReplanScreen: React.FC<ReplanScreenProps> = ({
                 <ActivityIndicator size="small" color="#0A0B0D" />
               ) : (
                 <Text style={[styles.applyBtnText, { fontFamily: FONTS.urbanistBold }]}>
-                  Apply replan
+                  Apply
                 </Text>
               )}
             </TouchableOpacity>
@@ -346,8 +428,31 @@ const styles = StyleSheet.create({
   scrollContent: {
     paddingHorizontal: 20,
     paddingTop: 14,
-    paddingBottom: 160,
+    paddingBottom: 24,
   },
+  fallbackCard: {
+    borderRadius: 16,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    marginBottom: 16,
+  },
+  fallbackText: { flex: 1, fontSize: 13, lineHeight: 18 },
+  retryPill: {
+    borderWidth: 1,
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    minHeight: 36,
+    justifyContent: 'center',
+  },
+  retryPillText: { fontSize: 13 },
+  skeletonList: { gap: 10 },
+  skeletonBar: { height: 14, borderRadius: 7 },
   alertBanner: {
     borderRadius: 24,
     borderWidth: 1.5,
@@ -410,10 +515,9 @@ const styles = StyleSheet.create({
   timeNew: { fontSize: 20 },
   diffReason: { fontSize: 13, marginLeft: 22 },
   bottomBar: {
-    position: 'absolute',
-    bottom: 24,
-    left: 20,
-    right: 20,
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    borderTopWidth: 1,
     gap: 10,
   },
   applyBtn: {

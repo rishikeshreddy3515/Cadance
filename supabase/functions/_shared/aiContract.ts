@@ -259,7 +259,7 @@ export async function executeWithModelFallback(
   apiKey: string,
   payload: any,
   fetchFn: FetchFn,
-  timeoutMs = 10_000
+  timeoutMs = 7_000
 ): Promise<{ successfulModel: string; rawResponse: string; attempts: ModelCallAttempt[] }> {
   if (!apiKey || !apiKey.trim()) {
     throw new AiServiceError('MISSING_API_KEY', 'Gemini API key is not configured on the server.', 500);

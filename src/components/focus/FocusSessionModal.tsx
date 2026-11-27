@@ -2,12 +2,12 @@ import React, { useEffect, useState } from 'react';
 import {
   Modal,
   Platform,
-  SafeAreaView,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { SafeAreaView } from '../common/SafeArea';
 import { useTheme } from '../../theme/useTheme';
 import { FONTS } from '../../theme/typography';
 import { useFocusStore } from '../../store/useFocusStore';

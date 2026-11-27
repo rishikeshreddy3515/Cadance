@@ -92,7 +92,6 @@ test('AIScheduler: computeLocalBestSlot places deep work into morning peak windo
   assert.equal(result.suggested_end_time, addMinutesToTime(result.suggested_start_time, 45));
   assert.equal(result.source, 'offline');
   assert.ok(result.reason.includes('inside peak'));
-  assert.ok(result.reason.includes('Offline schedule'));
 });
 
 test('AIScheduler: computeLocalBestSlot places administration tasks into post-lunch slump', () => {
@@ -114,7 +113,6 @@ test('AIScheduler: computeLocalBestSlot places administration tasks into post-lu
   assert.equal(result.suggested_end_time, addMinutesToTime(result.suggested_start_time, 30));
   assert.equal(result.source, 'offline');
   assert.ok(result.reason.includes('low energy slump'));
-  assert.ok(result.reason.includes('Offline schedule'));
 });
 
 test('AIScheduler: computeLocalBestSlot places creative work into second-wind peak', () => {
@@ -133,7 +131,6 @@ test('AIScheduler: computeLocalBestSlot places creative work into second-wind pe
   assert.equal(result.suggested_end_time, '17:30');
   assert.equal(result.source, 'offline');
   assert.ok(result.reason.includes('second-wind peak'));
-  assert.ok(result.reason.includes('Offline schedule'));
 });
 
 test('AIScheduler: computeLocalReplan generates non-overlapping shifted task proposals with clear indicators', () => {
@@ -165,8 +162,7 @@ test('AIScheduler: computeLocalReplan generates non-overlapping shifted task pro
   const replanResult = computeLocalReplan(replanParams);
   assert.equal(replanResult.headline, 'Client call ran 30 minutes over');
   assert.equal(replanResult.source, 'offline');
-  assert.ok(replanResult.overdueText.includes('30 min over'));
-  assert.ok(replanResult.overdueText.includes('Offline schedule'));
+  assert.ok(replanResult.overdueText.includes('30 min behind'));
   assert.equal(replanResult.suggested_changes.length, 2);
 
   const [adminChange, creativeChange] = replanResult.suggested_changes;

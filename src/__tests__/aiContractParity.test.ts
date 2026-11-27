@@ -95,6 +95,52 @@ test('AI Client Error Handling: 429 rate limit aborts retries immediately with c
   assert.ok(result.notice?.includes('Daily Cadence AI quota reached'));
 });
 
+test('AI Client Error Handling: timeout falls back immediately without duplicate retry calls', async () => {
+  let invokeCalls = 0;
+  const mockSupabase = {
+    auth: {
+      getSession: async () => ({
+        data: { session: { access_token: 'valid-jwt', user: { id: 'user-123' } } },
+      }),
+    },
+    functions: {
+      invoke: async () => {
+        invokeCalls++;
+        return {
+          data: null,
+          error: { context: { status: 504 }, message: 'Gateway timeout' },
+        };
+      },
+    },
+  };
+
+  const result = await invokeAiScheduleEdgeFunctionDetailed(
+    {
+      action: 'best_slot',
+      taskTitle: 'Deep work check',
+      category: 'deep_work',
+      durationMinutes: 45,
+      derivedRoutine: {
+        wakeTime: '06:30',
+        sleepTime: '22:30',
+        morningPeak: { start: '08:30', end: '11:00' },
+        slump: { start: '13:00', end: '15:30' },
+        secondWind: { start: '16:30', end: '18:00' },
+        caffeineCutoff: '14:00',
+        windDownTime: '21:30',
+      },
+      existingSlots: [],
+    },
+    1,
+    5000,
+    mockSupabase
+  );
+
+  assert.equal(invokeCalls, 1, 'Timeout must NOT trigger duplicate Edge Function retry');
+  assert.equal(result.data, null);
+  assert.equal(result.errorCode, 'TIMEOUT');
+});
+
 test('AI Output Contract: client validates output shapes before accepting AI results', () => {
   assert.equal(
     BestSlotOutputSchema.safeParse({

@@ -4,12 +4,12 @@ import {
   View,
   Text,
   TouchableOpacity,
-  SafeAreaView,
   StatusBar,
   ScrollView,
   ActivityIndicator,
   Platform,
 } from 'react-native';
+import { SafeAreaView, useSafeInsets } from '../components/common/SafeArea';
 import { useTheme } from '../theme/useTheme';
 import { FONTS } from '../theme/typography';
 import { DotMatrixBackground } from '../components/common/DotMatrixBackground';
@@ -41,6 +41,7 @@ interface ConnectScreenProps {
 
 export const ConnectScreen: React.FC<ConnectScreenProps> = ({ onComplete }) => {
   const { theme, isDark, toggleTheme } = useTheme();
+  const insets = useSafeInsets();
   const showExperimental = useSystemStore(
     (s) => Boolean(s.featureFlagsAtom?.showExperimentalIntegrations)
   );
@@ -133,7 +134,7 @@ export const ConnectScreen: React.FC<ConnectScreenProps> = ({ onComplete }) => {
           setSelectedCalendarId(preferred?.id ?? null);
         }
       })
-      .catch(() => {});
+      .catch(() => { });
 
     return () => {
       active = false;
@@ -344,8 +345,8 @@ export const ConnectScreen: React.FC<ConnectScreenProps> = ({ onComplete }) => {
                         backgroundColor: item.enabled
                           ? theme.primaryOlive
                           : isDark
-                          ? '#2F2F33'
-                          : '#DDD8CE',
+                            ? '#2F2F33'
+                            : '#DDD8CE',
                       },
                     ]}
                   >
@@ -371,6 +372,7 @@ export const ConnectScreen: React.FC<ConnectScreenProps> = ({ onComplete }) => {
               accessibilityLabel="Install or update Health Connect from Play Store"
               style={[
                 styles.card,
+                styles.cardPadded,
                 { backgroundColor: 'rgba(56, 189, 248, 0.12)', borderColor: 'rgba(56, 189, 248, 0.45)', marginTop: 12 },
               ]}
               onPress={() => {
@@ -393,6 +395,7 @@ export const ConnectScreen: React.FC<ConnectScreenProps> = ({ onComplete }) => {
             disabled={isDeletingHealth}
             style={[
               styles.card,
+              styles.cardPadded,
               {
                 backgroundColor: 'rgba(239, 68, 68, 0.09)',
                 borderColor: 'rgba(239, 68, 68, 0.35)',
@@ -425,6 +428,7 @@ export const ConnectScreen: React.FC<ConnectScreenProps> = ({ onComplete }) => {
               accessibilityLabel="Open device settings to enable calendar permission"
               style={[
                 styles.card,
+                styles.cardPadded,
                 { backgroundColor: 'rgba(245, 158, 11, 0.14)', borderColor: 'rgba(245, 158, 11, 0.45)', marginTop: 12 },
               ]}
               onPress={() => {
@@ -514,7 +518,16 @@ export const ConnectScreen: React.FC<ConnectScreenProps> = ({ onComplete }) => {
           </View>
         </ScrollView>
 
-        <View style={styles.bottomBar}>
+        <View
+          style={[
+            styles.bottomBar,
+            {
+              backgroundColor: theme.background,
+              borderTopColor: theme.border,
+              paddingBottom: Math.max(insets.bottom, 16),
+            },
+          ]}
+        >
           <TouchableOpacity
             style={[styles.primaryButton, { backgroundColor: theme.primaryOlive }]}
             onPress={handleSaveAndSync}
@@ -558,7 +571,7 @@ const styles = StyleSheet.create({
   scrollContent: {
     paddingHorizontal: 20,
     paddingTop: 20,
-    paddingBottom: 110,
+    paddingBottom: 24,
   },
   brandLabel: {
     fontSize: 13,
@@ -582,6 +595,7 @@ const styles = StyleSheet.create({
   noticeText: { fontSize: 12.5, lineHeight: 18 },
   cardsContainer: { gap: 12 },
   card: { borderRadius: 24, borderWidth: 1, overflow: 'hidden' },
+  cardPadded: { paddingHorizontal: 16, paddingVertical: 14 },
   cardInner: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -628,7 +642,11 @@ const styles = StyleSheet.create({
     marginTop: 18,
     paddingHorizontal: 4,
   },
-  bottomBar: { position: 'absolute', bottom: 28, left: 20, right: 20 },
+  bottomBar: {
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    borderTopWidth: 1,
+  },
   primaryButton: {
     height: 56,
     borderRadius: 28,

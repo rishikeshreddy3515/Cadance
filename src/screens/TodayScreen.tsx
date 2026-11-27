@@ -4,12 +4,13 @@ import {
   View,
   Text,
   TouchableOpacity,
-  SafeAreaView,
   StatusBar,
   ScrollView,
   Alert,
   Platform,
+  AppState,
 } from 'react-native';
+import { SafeAreaView, useTabBarBottomPadding } from '../components/common/SafeArea';
 import { Canvas, Circle, RadialGradient, vec } from '@shopify/react-native-skia';
 import { useTheme } from '../theme/useTheme';
 import { FONTS } from '../theme/typography';
@@ -26,7 +27,7 @@ import { useFocusStore } from '../store/useFocusStore';
 import { syncService, IntegrationStatusSummary } from '../services/syncService';
 import { classifyEventCategory } from '../utils/deviceCalendarMapper';
 import { expandTimetableClassesForWindow } from '../utils/timetableParser';
-import { calculateCircadianPhases } from '../engine/circadianEngine';
+import { getEnergyForecastSummary } from '../engine/circadianEngine';
 import { getDeviceTimezone, getLocalTimeParts, utcIsoToLocalParts } from '../utils/timezone';
 import { TaskDetailModal } from '../components/tasks/TaskDetailModal';
 import type { Task } from '../types/task';
@@ -66,7 +67,8 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({
   onLongPressAi,
 }) => {
   const { theme, isDark, toggleTheme } = useTheme();
-  const { dailyBiometrics, activeRoutineAtom, currentEnergyScoreSelector } = useEnergyStore();
+  const tabBarBottomPadding = useTabBarBottomPadding();
+  const { dailyBiometrics, activeRoutineAtom, selectedEnergyBoostOptionsAtom, currentEnergyScoreSelector } = useEnergyStore();
   const { tasks, fetchTasks, overdueTasksCountSelector, scheduleTaskToTimeline } = useTaskStore();
   const [viewingTaskId, setViewingTaskId] = useState<string | null>(null);
   const viewingTask = viewingTaskId ? tasks.find((t) => t.id === viewingTaskId) || null : null;
@@ -78,11 +80,20 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({
   const startFocus = useFocusStore((s) => s.startFocus);
 
   const [integrationStatus, setIntegrationStatus] = useState<IntegrationStatusSummary | null>(null);
+  const [nowTick, setNowTick] = useState(() => Date.now());
   const timeZone = getDeviceTimezone();
 
   useEffect(() => {
-    fetchTasks().catch(() => {});
-    syncService.getIntegrationStatus().then(setIntegrationStatus).catch(() => {});
+    fetchTasks().catch(() => { });
+    syncService.getIntegrationStatus().then(setIntegrationStatus).catch(() => { });
+    const interval = setInterval(() => setNowTick(Date.now()), 30_000);
+    const appSub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') setNowTick(Date.now());
+    });
+    return () => {
+      clearInterval(interval);
+      appSub.remove();
+    };
   }, [fetchTasks]);
 
   const dateFormatted = useMemo(() => {
@@ -91,8 +102,13 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({
       day: 'numeric',
       month: 'long',
       timeZone,
-    }).format(new Date());
-  }, [timeZone]);
+    }).format(new Date(nowTick));
+  }, [timeZone, nowTick]);
+
+  const currentHour = useMemo(
+    () => getLocalTimeParts(new Date(nowTick), timeZone).decimalHour,
+    [nowTick, timeZone]
+  );
 
   const energyInfo = currentEnergyScoreSelector();
   const isMeasuredBiometrics = dailyBiometrics?.source === 'measured';
@@ -101,14 +117,16 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({
       ? dailyBiometrics.readinessScore
       : energyInfo.score;
 
-  const peakUntil = useMemo(() => {
-    try {
-      const phases = calculateCircadianPhases(activeRoutineAtom);
-      return phases.morningPeakFocus.end;
-    } catch {
-      return '11:00';
-    }
-  }, [activeRoutineAtom]);
+  const energyForecastText = useMemo(
+    () =>
+      getEnergyForecastSummary(
+        currentHour,
+        activeRoutineAtom,
+        selectedEnergyBoostOptionsAtom,
+        dailyBiometrics
+      ),
+    [currentHour, activeRoutineAtom, selectedEnergyBoostOptionsAtom, dailyBiometrics]
+  );
 
   // Live Up Next items converted cleanly into user's local timezone
   const upNextItems = useMemo(() => {
@@ -176,7 +194,6 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({
   }, [tasks]);
 
   const overdueCount = overdueTasksCountSelector();
-  const currentHour = getLocalTimeParts(new Date(), timeZone).decimalHour;
 
   const healthConnected = Boolean(
     integrationStatus?.health.enabled && integrationStatus?.health.available
@@ -331,7 +348,7 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({
 
         <ScrollView
           style={styles.scrollView}
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={[styles.scrollContent, { paddingBottom: tabBarBottomPadding }]}
           showsVerticalScrollIndicator={false}
         >
           {/* Screen Title & Live Date */}
@@ -362,7 +379,7 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({
                   {isMeasuredBiometrics ? 'Readiness' : 'Energy forecast'}
                 </Text>
                 <Text style={[styles.heroCardSubtitle, { color: theme.secondaryText, fontFamily: FONTS.urbanistRegular }]}>
-                  Peak until {peakUntil} · {isMeasuredBiometrics ? 'Measured' : 'Routine model'}
+                  {energyForecastText} · {isMeasuredBiometrics ? 'Measured' : 'Routine model'}
                 </Text>
               </View>
 

@@ -4,9 +4,9 @@ import {
   Text,
   View,
   TouchableOpacity,
-  SafeAreaView,
   ActivityIndicator,
 } from 'react-native';
+import { SafeAreaView } from '../components/common/SafeArea';
 import { BottomSheetModal } from '@gorhom/bottom-sheet';
 import { useAuthStore } from '../store/useAuthStore';
 import { useCalendarStore } from '../store/useCalendarStore';

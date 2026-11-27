@@ -4,12 +4,12 @@ import {
   View,
   Text,
   TouchableOpacity,
-  SafeAreaView,
   StatusBar,
   ScrollView,
   Platform,
   ActivityIndicator,
 } from 'react-native';
+import { SafeAreaView, useTabBarBottomPadding } from '../components/common/SafeArea';
 import { useTheme } from '../theme/useTheme';
 import { FONTS } from '../theme/typography';
 import { DotMatrixBackground } from '../components/common/DotMatrixBackground';
@@ -39,6 +39,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   onResetOnboarding,
 }) => {
   const { theme, isDark, toggleTheme } = useTheme();
+  const bottomPad = useTabBarBottomPadding();
   const { user, profile, signOut } = useAuthStore();
   const { activeRoutineAtom } = useEnergyStore();
 
@@ -50,7 +51,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   const [statusSummary, setStatusSummary] = useState<IntegrationStatusSummary | null>(null);
 
   useEffect(() => {
-    syncService.getIntegrationStatus().then(setStatusSummary).catch(() => {});
+    syncService.getIntegrationStatus().then(setStatusSummary).catch(() => { });
   }, [user, profile]);
 
   const isGuest = profile?.isGuest ?? (user?.user_metadata?.isGuest ?? true);
@@ -64,8 +65,8 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
     activeRoutineAtom?.chronotype === 'EARLY_BIRD'
       ? '🌅 Morning Lark'
       : activeRoutineAtom?.chronotype === 'NIGHT_OWL'
-      ? '🌙 Night Owl'
-      : '☀️ Intermediate (Third Bird)';
+        ? '🌙 Night Owl'
+        : '☀️ Intermediate (Third Bird)';
 
   const handleSyncAll = async () => {
     setIsSyncing(true);
@@ -119,7 +120,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
 
         <ScrollView
           style={styles.scrollView}
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={[styles.scrollContent, { paddingBottom: bottomPad }]}
           showsVerticalScrollIndicator={false}
         >
           {/* User Account Card */}
@@ -351,7 +352,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
 
         <CadenceTabBar
           activeTab="Profile"
-          onSelectTab={onNavigateTab || (() => {})}
+          onSelectTab={onNavigateTab || (() => { })}
           onLongPressAi={onLongPressAi}
         />
 

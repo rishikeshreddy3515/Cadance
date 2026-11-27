@@ -26,20 +26,20 @@ export { buildTaskDbUpdatePayload, isTransientNetworkError, normalizeTimestampFo
 export const DEFAULT_PROJECTS: TaskProject[] = [
   {
     id: 'proj-work',
-    name: 'Core Architecture',
+    name: 'Work',
     color: '#3B82F6',
     icon: 'briefcase',
     isDefault: true,
   },
   {
     id: 'proj-energy',
-    name: 'Circadian Protocols',
+    name: 'Health & Focus',
     color: '#10B981',
     icon: 'activity',
   },
   {
     id: 'proj-personal',
-    name: 'Personal Life',
+    name: 'Personal',
     color: '#F59E0B',
     icon: 'user',
   },
@@ -48,7 +48,7 @@ export const DEFAULT_PROJECTS: TaskProject[] = [
 export const DEFAULT_LABELS: TaskLabel[] = [
   { id: 'label-urgent', name: 'Urgent', color: '#EF4444', priority: 'urgent' },
   { id: 'label-deepwork', name: 'Deep Work', color: '#8B5CF6', priority: 'high' },
-  { id: 'label-health', name: 'Biometrics', color: '#10B981', priority: 'medium' },
+  { id: 'label-health', name: 'Health', color: '#10B981', priority: 'medium' },
   { id: 'label-admin', name: 'Admin', color: '#64748B', priority: 'low' },
 ];
 
@@ -60,8 +60,8 @@ export const generateSeedTasks = (timeZone: string = getDeviceTimezone()): Task[
   return [
     {
       id: 'task-seed-1',
-      title: 'Finalize Skia Timeline Gesture Worklets',
-      description: 'Ensure 120fps vertical decay scroll and drag-to-reschedule worklets run smoothly.',
+      title: 'Draft project plan',
+      description: 'Focus block during peak morning energy.',
       projectId: 'proj-work',
       labelIds: ['label-deepwork', 'label-urgent'],
       priority: 'urgent',
@@ -80,8 +80,8 @@ export const generateSeedTasks = (timeZone: string = getDeviceTimezone()): Task[
     },
     {
       id: 'task-seed-2',
-      title: 'Analyze Morning Cortisol Awakening Window',
-      description: 'Review circadian phase calculations against energy rhythm.',
+      title: 'Study & reading session',
+      description: 'Deep reading while focus stays sharp.',
       projectId: 'proj-energy',
       labelIds: ['label-health'],
       priority: 'high',
@@ -100,8 +100,8 @@ export const generateSeedTasks = (timeZone: string = getDeviceTimezone()): Task[
     },
     {
       id: 'task-seed-3',
-      title: 'Triage Inbox & Weekly Admin',
-      description: 'Process messages during afternoon dip to keep morning focus clear.',
+      title: 'Clear inbox & replies',
+      description: 'Quick messages during lower afternoon energy.',
       projectId: 'proj-work',
       labelIds: ['label-urgent'],
       priority: 'high',
@@ -120,8 +120,8 @@ export const generateSeedTasks = (timeZone: string = getDeviceTimezone()): Task[
     },
     {
       id: 'task-seed-4',
-      title: 'Postprandial Walk & Recharge',
-      description: '15-minute daylight walk to counteract the post-lunch circadian dip.',
+      title: 'Afternoon walk & recharge',
+      description: 'Step outside for 15 minutes to reset energy.',
       projectId: 'proj-energy',
       labelIds: ['label-health'],
       priority: 'medium',
@@ -140,8 +140,8 @@ export const generateSeedTasks = (timeZone: string = getDeviceTimezone()): Task[
     },
     {
       id: 'task-seed-5',
-      title: 'Schedule Zone 2 Cardiovascular Workout',
-      description: 'Align workout window during late afternoon core body temperature peak.',
+      title: 'Evening workout',
+      description: 'Good energy window for exercise.',
       projectId: 'proj-personal',
       labelIds: ['label-health'],
       priority: 'low',

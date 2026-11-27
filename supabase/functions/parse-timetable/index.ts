@@ -145,19 +145,20 @@ serve(async (req: Request) => {
     const adminSupabase = createClient(supabaseUrl, serviceRoleKey);
     const { data: limitData, error: limitError } = await adminSupabase.rpc(
       "check_and_increment_ai_rate_limit",
-      { p_user_id: user.id, p_daily_limit: 50 }
+      { p_user_id: user.id, p_max_daily: 50 }
     );
 
     if (limitError) {
       return errorResponse(503, "RATE_LIMIT_UNAVAILABLE", "AI quota service temporarily unavailable.");
     }
 
-    if (limitData && limitData.allowed === false) {
+    const rateRow = Array.isArray(limitData) ? limitData[0] : limitData;
+    if (rateRow && rateRow.allowed === false) {
       return errorResponse(
         429,
         "API_QUOTA_EXCEEDED",
-        `Daily AI quota (${limitData.limit ?? 50}) reached. Try again tomorrow.`,
-        { remaining: 0, count: limitData.count }
+        "Daily AI quota (50) reached. Try again tomorrow.",
+        { remaining: 0, count: rateRow.current_count }
       );
     }
 

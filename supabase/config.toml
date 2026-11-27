@@ -15,7 +15,7 @@ jwt_expiry = 3600
 enable_signup = true
 
 [functions.ai-schedule]
-verify_jwt = true
+verify_jwt = false
 
 [functions.parse-timetable]
-verify_jwt = true
+verify_jwt = false

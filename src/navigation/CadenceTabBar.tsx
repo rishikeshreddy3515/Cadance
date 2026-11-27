@@ -2,6 +2,7 @@ import React from 'react';
 import { StyleSheet, View, Text, TouchableOpacity } from 'react-native';
 import { useTheme } from '../theme/useTheme';
 import { FONTS } from '../theme/typography';
+import { useSafeInsets } from '../components/common/SafeArea';
 
 export type NavTab = 'Today' | 'Tasks' | 'Energy' | 'Profile';
 
@@ -17,19 +18,27 @@ export const CadenceTabBar: React.FC<CadenceTabBarProps> = ({
   onLongPressAi,
 }) => {
   const { theme, isDark } = useTheme();
+  const insets = useSafeInsets();
 
   return (
     <View
       style={[
-        styles.floatingTabBar,
+        styles.tabBarHost,
         {
-          backgroundColor: isDark
-            ? 'rgba(29, 36, 26, 0.94)'
-            : 'rgba(252, 251, 247, 0.95)',
-          borderColor: theme.border,
+          backgroundColor: theme.background,
+          paddingBottom: Math.max(insets.bottom, 12),
         },
       ]}
     >
+      <View
+        style={[
+          styles.floatingTabBar,
+          {
+            backgroundColor: isDark ? '#1D241A' : '#FCFBF7',
+            borderColor: theme.border,
+          },
+        ]}
+      >
       {/* Today Tab */}
       <TouchableOpacity
         style={[
@@ -137,16 +146,21 @@ export const CadenceTabBar: React.FC<CadenceTabBarProps> = ({
           </Text>
         )}
       </TouchableOpacity>
+      </View>
     </View>
   );
 };
 
 const styles = StyleSheet.create({
-  floatingTabBar: {
+  tabBarHost: {
     position: 'absolute',
-    bottom: 22,
-    left: 20,
-    right: 20,
+    bottom: 0,
+    left: 0,
+    right: 0,
+    paddingHorizontal: 20,
+    paddingTop: 8,
+  },
+  floatingTabBar: {
     height: 64,
     borderRadius: 32,
     borderWidth: 1,

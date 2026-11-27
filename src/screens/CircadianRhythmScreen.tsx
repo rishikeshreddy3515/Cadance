@@ -4,11 +4,11 @@ import {
   View,
   Text,
   TouchableOpacity,
-  SafeAreaView,
   StatusBar,
   ScrollView,
   Platform,
 } from 'react-native';
+import { SafeAreaView, useTabBarBottomPadding } from '../components/common/SafeArea';
 import { useTheme } from '../theme/useTheme';
 import { FONTS } from '../theme/typography';
 import { DotMatrixBackground } from '../components/common/DotMatrixBackground';
@@ -39,6 +39,7 @@ export const CircadianRhythmScreen: React.FC<CircadianRhythmScreenProps> = ({
   onLongPressAi,
 }) => {
   const { theme, isDark, toggleTheme } = useTheme();
+  const bottomPad = useTabBarBottomPadding();
   const {
     circadianPhaseSelector,
     activeRoutineAtom,
@@ -159,7 +160,7 @@ export const CircadianRhythmScreen: React.FC<CircadianRhythmScreenProps> = ({
 
         <ScrollView
           style={styles.scrollView}
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={[styles.scrollContent, { paddingBottom: bottomPad }]}
           showsVerticalScrollIndicator={false}
         >
           {/* Status Hero Block */}
