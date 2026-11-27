@@ -17,7 +17,7 @@ function makeTask(partial: Partial<Task> & { id: string; title: string }): Task 
     category: 'deep_work',
     taskCategory: 'deep_work',
     isCompleted: false,
-    sortOrder: 0,
+    labelIds: [],
     createdAt: '2026-11-27T00:00:00.000Z',
     updatedAt: '2026-11-27T00:00:00.000Z',
     ...partial,

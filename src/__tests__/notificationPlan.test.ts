@@ -19,12 +19,16 @@ function makeTask(overrides: Partial<Task>): Task {
   return {
     id: 't1',
     title: 'Write thesis draft',
+    labelIds: [],
+    requiredEnergy: 'high',
     category: 'deep_work',
     taskCategory: 'deep_work',
     priority: 'high',
     isCompleted: false,
     estimatedDurationMinutes: 60,
     durationMinutes: 60,
+    createdAt: '2026-11-25T00:00:00.000Z',
+    updatedAt: '2026-11-25T00:00:00.000Z',
     ...overrides,
   };
 }

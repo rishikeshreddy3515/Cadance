@@ -25,25 +25,33 @@ import {
 import type { RoutineModel } from '../types/energy.ts';
 
 const NIGHT_OWL_ROUTINE: RoutineModel = {
+  id: 'night-owl-1',
   wakeTime: '11:00',
   sleepTime: '03:00',
   windDownTime: '02:00',
   caffeineCutoff: '19:00',
-  chronotype: 'EVENING',
-  peakWindow: ['14:00', '18:00'],
-  slumpWindow: ['19:00', '20:30'],
-  secondWindWindow: ['22:30', '01:00'],
+  chronotype: 'NIGHT_OWL',
+  peakStart: '14:00',
+  peakEnd: '18:00',
+  slumpStart: '19:00',
+  slumpEnd: '20:30',
+  secondWindStart: '22:30',
+  secondWindEnd: '01:00',
 };
 
 const MODERATE_ROUTINE: RoutineModel = {
+  id: 'moderate-1',
   wakeTime: '06:30',
   sleepTime: '22:30',
   windDownTime: '21:30',
   caffeineCutoff: '14:00',
   chronotype: 'MODERATE',
-  peakWindow: ['08:30', '11:30'],
-  slumpWindow: ['13:00', '15:00'],
-  secondWindWindow: ['16:30', '18:30'],
+  peakStart: '08:30',
+  peakEnd: '11:30',
+  slumpStart: '13:00',
+  slumpEnd: '15:00',
+  secondWindStart: '16:30',
+  secondWindEnd: '18:30',
 };
 
 test('Circadian Engine: isHourInWindow wraps cleanly across midnight for Night Owls', () => {

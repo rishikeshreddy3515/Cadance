@@ -12,6 +12,7 @@ import {
 import type { RoutineModel } from '../types/energy.ts';
 
 const mockRoutine: RoutineModel = {
+  id: 'routine-test-1',
   wakeTime: '06:30',
   sleepTime: '22:30',
   peakStart: '08:30',

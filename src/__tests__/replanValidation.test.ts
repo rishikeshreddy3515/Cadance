@@ -107,6 +107,7 @@ test('Schedule Slip Status: never reports behind when zero tasks are overdue', (
   const futureTask: Task = {
     id: 't-future',
     title: 'Upcoming block',
+    labelIds: [],
     priority: 'medium',
     requiredEnergy: 'medium',
     estimatedDurationMinutes: 30,
