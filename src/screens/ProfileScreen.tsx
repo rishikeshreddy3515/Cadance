@@ -36,6 +36,7 @@ import { TimetableImportModal } from '../components/timetable/TimetableImportMod
 import { NotificationSettingsModal } from '../components/notifications/NotificationSettingsModal';
 import { useAuthStore } from '../store/useAuthStore';
 import { useEnergyStore } from '../store/useEnergyStore';
+import { useAdaptiveEnergyStore } from '../store/useAdaptiveEnergyStore';
 import { syncService, IntegrationStatusSummary } from '../services/syncService';
 import { calculateCircadianPhases } from '../engine/circadianEngine';
 import { decimalHourToTime, getDeviceTimezone, timeToDecimalHour } from '../utils/timezone';
@@ -386,6 +387,27 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                 onChange={(v) => saveRoutinePatch({ windDownTime: v })}
               />
             </View>
+
+            <PillButton
+              label="Reset learned energy rhythm"
+              variant="outline"
+              style={styles.resetRhythmBtn}
+              accessibilityLabel="Reset learned energy rhythm to your wake and sleep baseline"
+              onPress={() =>
+                Alert.alert(
+                  'Reset learned rhythm?',
+                  'Cadence will forget the focus patterns it learned on this phone and go back to your wake and sleep times.',
+                  [
+                    { text: 'Cancel', style: 'cancel' },
+                    {
+                      text: 'Reset',
+                      style: 'destructive',
+                      onPress: () => void useAdaptiveEnergyStore.getState().resetLearnedRhythm(),
+                    },
+                  ]
+                )
+              }
+            />
           </View>
 
           <View style={[styles.card, cardStyle]}>
@@ -590,6 +612,7 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   rhythmList: { gap: 10 },
+  resetRhythmBtn: { marginTop: 14 },
   windowGroupLabel: { fontSize: 13, marginTop: 6 },
   pairRow: { flexDirection: 'row', gap: 10 },
   cardSubtitle: { fontSize: 13.5, marginTop: 4, marginBottom: 14, lineHeight: 19 },

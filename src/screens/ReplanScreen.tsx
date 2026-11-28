@@ -15,6 +15,7 @@ import { FONTS, TABULAR_NUMS_STYLE } from '../theme/typography';
 import { DotMatrixBackground } from '../components/common/DotMatrixBackground';
 import { useTaskStore } from '../store/useTaskStore';
 import { useEnergyStore } from '../store/useEnergyStore';
+import { useAdaptiveEnergyStore } from '../store/useAdaptiveEnergyStore';
 import { useCalendarStore } from '../store/useCalendarStore';
 import { useTimetableStore } from '../store/useTimetableStore';
 import { aiScheduler, ReplanResult } from '../services/aiScheduler';
@@ -92,6 +93,7 @@ export const ReplanScreen: React.FC<ReplanScreenProps> = ({
           routine: activeRoutineAtom,
           biometrics: dailyBiometrics,
           boosts: selectedEnergyBoostOptionsAtom,
+          adaptiveProfile: useAdaptiveEnergyStore.getState().profile,
           remainingSchedule: remaining.map((t) => ({
             id: t.id,
             title: t.title,

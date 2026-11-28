@@ -468,6 +468,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
             isLoading: false,
             error: null,
           });
+          // Retry a guest-data copy that failed last session; no-op once it has completed.
+          void migrateGuestDataToAccount(session.user.id).catch(() => {});
         }
       } catch (err: any) {
         if (typeof __DEV__ !== 'undefined' && __DEV__) {
@@ -797,13 +799,16 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
       // Reset domain stores cleanly so account A's state never bleeds into account B
       try {
-        const [{ useTaskStore }, { useCalendarStore }, { useEnergyStore }] = await Promise.all([
-          import('./useTaskStore'),
-          import('./useCalendarStore'),
-          import('./useEnergyStore'),
-        ]);
+        const [{ useTaskStore }, { useCalendarStore }, { useEnergyStore }, { useAdaptiveEnergyStore }] =
+          await Promise.all([
+            import('./useTaskStore'),
+            import('./useCalendarStore'),
+            import('./useEnergyStore'),
+            import('./useAdaptiveEnergyStore'),
+          ]);
         useTaskStore.setState({ tasks: [] });
         useCalendarStore.setState({ events: [], allDayEvents: [], lastSyncTimestamp: null });
+        await useAdaptiveEnergyStore.getState().clearAll();
         await useEnergyStore.getState().fetchDailyBiometrics();
       } catch {}
     }

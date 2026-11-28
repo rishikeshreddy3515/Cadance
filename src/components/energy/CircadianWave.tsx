@@ -20,12 +20,15 @@ import {
   sampleEnergyWavePoints,
 } from '../../engine/circadianEngine';
 import { decimalHourToTime, getDeviceTimezone, getLocalTimeParts } from '../../utils/timezone';
+import type { AdaptiveEnergyProfile } from '../../engine/adaptiveEnergyEngine';
 
 interface CircadianWaveProps {
   currentHour?: number;
   routine?: RoutineModel;
   boosts?: BoostOption[];
   biometrics?: DailyBiometrics | null;
+  /** Learned on-device rhythm blended into the curve (optional). */
+  adaptiveProfile?: AdaptiveEnergyProfile | null;
   height?: number;
 }
 
@@ -41,6 +44,7 @@ export const CircadianWave: React.FC<CircadianWaveProps> = ({
   routine,
   boosts = [],
   biometrics = null,
+  adaptiveProfile = null,
   height = 190,
 }) => {
   const { theme, isDark } = useTheme();
@@ -122,7 +126,8 @@ export const CircadianWave: React.FC<CircadianWaveProps> = ({
       endHour,
       65,
       boosts,
-      biometrics
+      biometrics,
+      adaptiveProfile
     );
 
     const pts = sampled.map((pt) => ({
@@ -148,7 +153,7 @@ export const CircadianWave: React.FC<CircadianWaveProps> = ({
 
     // Evaluate Now point directly using the exact same energy() function
     const clampedH = Math.max(startHour, Math.min(endHour, activeHour));
-    const nowEval = energy(clampedH, activeRoutine, boosts, biometrics);
+    const nowEval = energy(clampedH, activeRoutine, boosts, biometrics, adaptiveProfile);
 
     return {
       wavePath: p,
@@ -162,6 +167,7 @@ export const CircadianWave: React.FC<CircadianWaveProps> = ({
     activeRoutine,
     boosts,
     biometrics,
+    adaptiveProfile,
     usableW,
     pad,
     axisY,

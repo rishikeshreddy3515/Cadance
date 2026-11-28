@@ -35,6 +35,7 @@ import { ACTIVITY_COLORS, CadenceActivity, phaseMoodFor } from '../theme/colors'
 import { PHASE_GLOW_OPACITY } from '../theme/tokens';
 import { FONTS, TABULAR_NUMS_STYLE } from '../theme/typography';
 import { useEnergyStore } from '../store/useEnergyStore';
+import { useAdaptiveEnergyStore } from '../store/useAdaptiveEnergyStore';
 import { useTaskStore } from '../store/useTaskStore';
 import { useCalendarStore } from '../store/useCalendarStore';
 import { useTimetableStore } from '../store/useTimetableStore';
@@ -79,6 +80,7 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({
   const { theme, isDark, toggleTheme } = useTheme();
   const tabBarBottomPadding = useTabBarBottomPadding();
   const { dailyBiometrics, activeRoutineAtom, selectedEnergyBoostOptionsAtom } = useEnergyStore();
+  const adaptiveProfile = useAdaptiveEnergyStore((s) => s.profile);
   const {
     tasks,
     fetchTasks,
@@ -371,6 +373,7 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({
               routine={activeRoutineAtom}
               boosts={selectedEnergyBoostOptionsAtom}
               biometrics={dailyBiometrics}
+              adaptiveProfile={adaptiveProfile}
               height={150}
             />
             <View style={styles.energyFooter}>
@@ -551,6 +554,7 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({
           routine={activeRoutineAtom}
           boosts={selectedEnergyBoostOptionsAtom}
           biometrics={dailyBiometrics}
+          adaptiveProfile={adaptiveProfile}
           explanation={whyExplanation}
         />
       </SafeAreaView>

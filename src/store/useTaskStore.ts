@@ -35,6 +35,7 @@ import {
   type UndoTaskAction,
 } from '../utils/taskUndo';
 import { useTimetableStore } from './useTimetableStore';
+import { useAdaptiveEnergyStore } from './useAdaptiveEnergyStore';
 import { expandTimetableClassesForWindow } from '../utils/timetableParser';
 
 export interface TaskLifecycleHooks {
@@ -252,6 +253,7 @@ export const useTaskStore = create<TaskState>((set, get) => ({
       throw err;
     }
 
+    void useAdaptiveEnergyStore.getState().recordTaskChange(target, optimistic);
     void lifecycleHooks.onTaskSaved?.(optimistic);
     return optimistic;
   },
@@ -337,6 +339,7 @@ export const useTaskStore = create<TaskState>((set, get) => ({
           undoDeleteTimer = null;
         }, 5000);
       }
+      void useAdaptiveEnergyStore.getState().recordTaskChange(existing, optimistic);
       void lifecycleHooks.onTaskSaved?.(optimistic);
       return optimistic;
     } catch (err: any) {
@@ -502,8 +505,14 @@ export const useTaskStore = create<TaskState>((set, get) => ({
         return;
       }
 
-      const nextTasks = applyUndoToTaskList(get().tasks, action);
+      const tasksBeforeUndo = get().tasks;
+      const nextTasks = applyUndoToTaskList(tasksBeforeUndo, action);
       set({ tasks: nextTasks, lastError: null });
+      // Undoing a completion or move also takes back the behavior evidence it recorded
+      for (const prevTask of action.previousTasks) {
+        const current = tasksBeforeUndo.find((t) => t.id === prevTask.id);
+        if (current) void useAdaptiveEnergyStore.getState().revertTaskChange(prevTask, current);
+      }
       await tasksPersistence.save(nextTasks);
 
       for (const prevTask of action.previousTasks) {
@@ -657,6 +666,7 @@ export const useTaskStore = create<TaskState>((set, get) => ({
         biometrics: energyStore.dailyBiometrics,
         boosts: energyStore.selectedEnergyBoostOptionsAtom,
         timeZone,
+        adaptiveProfile: useAdaptiveEnergyStore.getState().profile,
       });
 
       startTimeStr = best.suggested_start_time;

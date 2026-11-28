@@ -25,6 +25,7 @@ import { GradientFill } from '../components/ui/GradientFill';
 import { withAlpha } from '../theme/tokens';
 import { useTaskStore } from '../store/useTaskStore';
 import { useEnergyStore } from '../store/useEnergyStore';
+import { useAdaptiveEnergyStore } from '../store/useAdaptiveEnergyStore';
 import { useCalendarStore } from '../store/useCalendarStore';
 import { useTimetableStore } from '../store/useTimetableStore';
 import { expandTimetableClassesForWindow } from '../utils/timetableParser';
@@ -91,6 +92,7 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
   const activeRoutineAtom = useEnergyStore((s) => s.activeRoutineAtom);
   const dailyBiometrics = useEnergyStore((s) => s.dailyBiometrics);
   const selectedEnergyBoostOptionsAtom = useEnergyStore((s) => s.selectedEnergyBoostOptionsAtom);
+  const adaptiveProfile = useAdaptiveEnergyStore((s) => s.profile);
   const calendarEvents = useCalendarStore((s) => s.events);
   const timetableClasses = useTimetableStore((s) => s.classes);
 
@@ -174,6 +176,7 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
       routine: activeRoutineAtom,
       biometrics: dailyBiometrics,
       boosts: selectedEnergyBoostOptionsAtom,
+      adaptiveProfile,
       existingTasks: todayOccupied,
     });
 
@@ -211,6 +214,7 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
       routine: activeRoutineAtom,
       biometrics: dailyBiometrics,
       boosts: selectedEnergyBoostOptionsAtom,
+      adaptiveProfile,
       existingTasks: tomorrowOccupied,
     });
     return { dateStr: tomorrowStr, slot: tomorrowCandidate };
@@ -220,6 +224,7 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
     activeRoutineAtom,
     dailyBiometrics,
     selectedEnergyBoostOptionsAtom,
+    adaptiveProfile,
     buildOccupiedForDate,
     todayStr,
     tomorrowStr,

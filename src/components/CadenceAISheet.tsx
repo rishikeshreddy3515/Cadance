@@ -15,6 +15,7 @@ import { useTheme } from '../theme/useTheme';
 import { FONTS } from '../theme/typography';
 import { useTaskStore } from '../store/useTaskStore';
 import { useEnergyStore } from '../store/useEnergyStore';
+import { useAdaptiveEnergyStore } from '../store/useAdaptiveEnergyStore';
 import { aiScheduler, AiCommandResult } from '../services/aiScheduler';
 import {
   addMinutesToTime,
@@ -74,6 +75,7 @@ export const CadenceAISheet: React.FC<CadenceAISheetProps> = ({
         tasks,
         readinessScore:
           dailyBiometrics?.source === 'measured' ? dailyBiometrics.readinessScore : null,
+        adaptiveProfile: useAdaptiveEnergyStore.getState().profile,
       });
 
       setAiResult(result);
