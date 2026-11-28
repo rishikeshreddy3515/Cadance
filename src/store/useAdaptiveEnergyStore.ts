@@ -1,4 +1,6 @@
+import { Platform } from 'react-native';
 import { create } from 'zustand';
+import DigitalWellbeingNative from '../../modules/digital-wellbeing';
 import { STORAGE_KEYS, persistAtomEffect } from '../utils/storage';
 import {
   addBehaviorCounts,
@@ -23,7 +25,9 @@ import {
 } from '../engine/circadianEngine';
 import {
   DEFAULT_DISTRACTION_PACKAGES,
+  createDigitalWellbeingProvider,
   getDigitalWellbeingProvider,
+  setDigitalWellbeingProvider,
 } from '../services/digitalWellbeingProvider';
 import { expandTimetableClassesForWindow } from '../utils/timetableParser';
 import { getDeviceTimezone, getLocalTimeParts, shiftDateString } from '../utils/timezone';
@@ -51,13 +55,17 @@ export interface AdaptiveEnergyState extends PersistedAdaptiveState {
   }) => Promise<void>;
   recordTaskChange: (prev: TaskBehaviorSnapshot | null | undefined, next: TaskBehaviorSnapshot) => Promise<void>;
   revertTaskChange: (restored: TaskBehaviorSnapshot, current: TaskBehaviorSnapshot) => Promise<void>;
-  flushClosedHours: (nowMs?: number) => Promise<void>;
+  /** Resolves to the number of hours learned from, or null when the flush failed (it retries next time). */
+  flushClosedHours: (nowMs?: number) => Promise<number | null>;
   resetLearnedRhythm: () => Promise<void>;
   clearAll: () => Promise<void>;
   setDistractionPackages: (packages: string[]) => Promise<void>;
 }
 
 const LEDGER_RETENTION_DAYS = 7;
+const WELLBEING_SYNC_INTERVAL_MS = 30 * 60_000;
+
+setDigitalWellbeingProvider(createDigitalWellbeingProvider(Platform.OS, DigitalWellbeingNative));
 
 const persistence = persistAtomEffect<PersistedAdaptiveState>(STORAGE_KEYS.adaptiveEnergyStateAtom);
 
@@ -184,14 +192,16 @@ export const useAdaptiveEnergyStore = create<AdaptiveEnergyState>((set, get) => 
           result.profile === profile &&
           result.ingestedKeys.length === ingestedKeys.length &&
           Object.keys(nextLedger).length === Object.keys(ledger).length;
-        if (unchanged) return;
+        if (unchanged) return 0;
 
         set({ profile: result.profile, ingestedKeys: result.ingestedKeys, ledger: nextLedger });
         await save();
+        return result.appliedCount;
       } catch (err) {
         if (typeof __DEV__ !== 'undefined' && __DEV__) {
           console.warn('[useAdaptiveEnergyStore] flush failed:', err);
         }
+        return null;
       }
     },
 
@@ -213,3 +223,16 @@ export const useAdaptiveEnergyStore = create<AdaptiveEnergyState>((set, get) => 
     },
   };
 });
+
+let lastWellbeingSyncMs = 0;
+
+/**
+ * Foreground / "Sync now" entry point: feeds closed hours (with screen usage when Usage Access is granted)
+ * into the engine. Idempotent via ingestedKeys; throttled so resumes don't re-query UsageStats constantly.
+ */
+export async function syncRecentDigitalWellbeing({ force = false }: { force?: boolean } = {}): Promise<number | null> {
+  const nowMs = Date.now();
+  if (!force && nowMs - lastWellbeingSyncMs < WELLBEING_SYNC_INTERVAL_MS) return 0;
+  lastWellbeingSyncMs = nowMs;
+  return useAdaptiveEnergyStore.getState().flushClosedHours(nowMs);
+}

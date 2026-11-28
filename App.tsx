@@ -27,7 +27,7 @@ import { useCalendarStore } from './src/store/useCalendarStore';
 import { useTimetableStore } from './src/store/useTimetableStore';
 import { useNotificationStore } from './src/store/useNotificationStore';
 import { useFocusStore } from './src/store/useFocusStore';
-import { useAdaptiveEnergyStore } from './src/store/useAdaptiveEnergyStore';
+import { useAdaptiveEnergyStore, syncRecentDigitalWellbeing } from './src/store/useAdaptiveEnergyStore';
 import { deviceCalendarService } from './src/services/deviceCalendar';
 import { useTheme } from './src/theme/useTheme';
 import { STORAGE_KEYS, storage } from './src/utils/storage';
@@ -288,7 +288,7 @@ export default function App() {
           }
           return undefined;
         });
-        void useAdaptiveEnergyStore.getState().flushClosedHours();
+        void syncRecentDigitalWellbeing();
         void replanNotifications();
       }
     });

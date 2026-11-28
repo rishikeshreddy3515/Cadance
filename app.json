@@ -70,6 +70,7 @@
       ],
       "react-native-health-connect",
       "./plugins/withGradleMemoryConfig",
+      "./plugins/withUsageStatsPermission",
       "@react-native-community/datetimepicker"
     ],
     "extra": {
