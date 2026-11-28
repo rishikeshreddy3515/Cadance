@@ -25,6 +25,16 @@ export function normalizeTimestampForDb(
 }
 
 /**
+ * Next state of a failed queued mutation, or null to drop it. Offline failures never
+ * count toward the limit, so a long time offline cannot discard queued work.
+ */
+export function nextRetryState<T extends { retryCount?: number }>(mut: T, err: unknown, maxRetries = 5): T | null {
+  if (isTransientNetworkError(err)) return mut;
+  const retryCount = (mut.retryCount || 0) + 1;
+  return retryCount <= maxRetries ? { ...mut, retryCount } : null;
+}
+
+/**
  * Distinguishes transient offline/network errors (safe to queue in pendingTaskMutations)
  * from permanent SQL/RLS/constraint errors (must fail fast so UI rolls back and notifies user).
  */

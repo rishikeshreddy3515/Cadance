@@ -18,8 +18,10 @@ import {
 import {
   buildTaskDbUpdatePayload,
   isTransientNetworkError,
+  nextRetryState,
   normalizeTimestampForDb,
 } from '../utils/taskDbMapper';
+import { loadUnmigratedGuestTasks } from '../services/guestMigration';
 
 export { buildTaskDbUpdatePayload, isTransientNetworkError, normalizeTimestampForDb };
 
@@ -254,7 +256,12 @@ export const taskService = {
         return persisted || [];
       }
 
-      return data.map(mapDbTaskRow);
+      const pendingGuest = await loadUnmigratedGuestTasks(
+        realUser.id,
+        persisted || [],
+        (k) => storage.get(k)
+      );
+      return [...pendingGuest, ...data.map(mapDbTaskRow)];
     } catch {
       return persisted || [];
     }
@@ -599,10 +606,9 @@ export const taskService = {
             if (error) throw error;
           }
           flushedCount++;
-        } catch {
-          if ((mut.retryCount || 0) < 5) {
-            remaining.push({ ...mut, retryCount: (mut.retryCount || 0) + 1 });
-          }
+        } catch (err) {
+          const next = nextRetryState(mut, err);
+          if (next) remaining.push(next);
         }
       }
 
