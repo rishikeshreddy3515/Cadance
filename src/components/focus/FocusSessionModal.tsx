@@ -1,13 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import {
-  Modal,
-  Platform,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
-} from 'react-native';
+import { Modal, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import Svg, { Circle, Defs, Line, LinearGradient, Stop } from 'react-native-svg';
+import { Check, ChevronDown, Contrast, Pause, Play } from 'lucide-react-native';
 import { SafeAreaView } from '../common/SafeArea';
+import { DotMatrixBackground } from '../common/DotMatrixBackground';
+import { PillButton } from '../ui/PillButton';
 import { useTheme } from '../../theme/useTheme';
 import { FONTS, TABULAR_NUMS_STYLE } from '../../theme/typography';
 import { useFocusStore } from '../../store/useFocusStore';
@@ -17,6 +14,12 @@ import {
   computeFocusRemainingMs,
   formatDurationMMSS,
 } from '../../utils/focusSessionMath';
+
+const DIAL = 280;
+const STROKE = 14;
+const R = DIAL / 2 - 30;
+const CIRC = 2 * Math.PI * R;
+const TICKS = Array.from({ length: 60 }, (_, i) => i);
 
 export const FocusSessionModal: React.FC = () => {
   const { theme } = useTheme();
@@ -46,6 +49,7 @@ export const FocusSessionModal: React.FC = () => {
   const elapsedMinutes = Math.floor(elapsedMs / 60_000);
   const isFinished = remainingMs === 0;
   const isPaused = activeSession.status === 'paused';
+  const c = DIAL / 2;
 
   return (
     <Modal
@@ -54,146 +58,148 @@ export const FocusSessionModal: React.FC = () => {
       onRequestClose={closeModal}
       onShow={() => setNowMs(Date.now())}
     >
-      <SafeAreaView style={[styles.safeArea, { backgroundColor: theme.background }]}>
-        <View style={styles.topRow}>
-          <Text style={[styles.eyebrow, { color: theme.secondaryText, fontFamily: FONTS.urbanistSemiBold }]}>
-            CALM FOCUS SESSION
-          </Text>
-          <TouchableOpacity
-            accessibilityRole="button"
-            accessibilityLabel="Minimize focus timer"
-            onPress={closeModal}
-            style={[styles.minimizeBtn, { backgroundColor: theme.primarySurface, borderColor: theme.border }]}
-          >
-            <Text style={{ color: theme.text, fontSize: 13, fontWeight: '600' }}>Minimize</Text>
-          </TouchableOpacity>
-        </View>
-
-        <View style={styles.centerBody}>
-          <Text style={[styles.taskTitle, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]} numberOfLines={2}>
-            {activeSession.taskTitle}
-          </Text>
-
-          <Text style={[styles.subtitle, { color: theme.secondaryText }]}>
-            {isFinished
-              ? `${activeSession.plannedMinutes} min block complete`
-              : isPaused
-                ? 'Paused — resume whenever you are ready'
-                : 'Timer continues running cleanly if you switch apps'}
-          </Text>
-
-          <View style={[styles.timerCircle, { borderColor: isFinished ? theme.primaryOlive : theme.border, backgroundColor: theme.primarySurface }]}>
-            <Text style={[styles.timerText, TABULAR_NUMS_STYLE, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
-              {isFinished ? '00:00' : formatDurationMMSS(remainingMs)}
+      <View style={[styles.root, { backgroundColor: theme.background }]}>
+        <DotMatrixBackground glow={theme.phaseGradients.peak} glowOpacity={0.45} />
+        <SafeAreaView style={styles.safeArea}>
+          <View style={styles.topRow}>
+            <Text accessibilityRole="header" style={[styles.screenTitle, { color: theme.text, fontFamily: FONTS.urbanistLight }]}>
+              Focus <Text style={{ fontFamily: FONTS.urbanistBold }}>session</Text>
             </Text>
-            <Text style={[styles.elapsedLabel, { color: theme.secondaryText }]}>
-              {elapsedMinutes}m / {activeSession.plannedMinutes}m
-            </Text>
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel="Minimize focus timer"
+              onPress={closeModal}
+              style={[styles.minimizeBtn, { backgroundColor: theme.cardGlassBg, borderColor: theme.cardGlassBorder }]}
+            >
+              <ChevronDown size={22} color={theme.text} strokeWidth={2.2} />
+            </TouchableOpacity>
           </View>
 
-          <View style={[styles.progressTrack, { backgroundColor: theme.secondarySurface }]}>
+          <View style={styles.centerBody}>
+            <Text style={[styles.taskTitle, { color: theme.text, fontFamily: FONTS.urbanistBold }]} numberOfLines={2}>
+              {activeSession.taskTitle}
+            </Text>
+            <Text style={[styles.subtitle, { color: theme.secondaryText, fontFamily: FONTS.urbanistMedium }]}>
+              {isFinished
+                ? `${activeSession.plannedMinutes} min block complete`
+                : isPaused
+                  ? 'Paused. Resume whenever you are ready.'
+                  : 'The timer keeps running if you switch apps.'}
+            </Text>
+
             <View
-              style={[
-                styles.progressFill,
-                { width: `${Math.round(progress * 100)}%`, backgroundColor: theme.primaryOlive },
-              ]}
-            />
-          </View>
-
-          <Text style={[styles.statsNote, { color: theme.secondaryText }]}>
-            Today: {stats.todayFocusedMinutes}m focused · Streak: {stats.currentStreakDays}d
-          </Text>
-        </View>
-
-        <View style={styles.controlsArea}>
-          {!isFinished && (
-            <TouchableOpacity
-              accessibilityRole="button"
-              accessibilityLabel={isPaused ? 'Resume focus timer' : 'Pause focus timer'}
-              style={[styles.primaryBtn, { backgroundColor: theme.primaryOlive }]}
-              onPress={() => {
-                if (isPaused) {
-                  setNowMs(Date.now());
-                  void resumeFocus();
-                } else {
-                  setNowMs(Date.now());
-                  void pauseFocus();
-                }
-              }}
+              style={styles.dial}
+              accessible
+              accessibilityRole="progressbar"
+              accessibilityLabel={`${formatDurationMMSS(remainingMs)} remaining of ${activeSession.plannedMinutes} minutes`}
+              accessibilityValue={{ min: 0, max: 100, now: Math.round(progress * 100) }}
             >
-              <Text style={[styles.primaryBtnText, { color: theme.background, fontFamily: FONTS.urbanistBold }]}>
-                {isPaused ? '▶ Resume Focus' : '⏸ Pause'}
+              <Svg width={DIAL} height={DIAL} style={StyleSheet.absoluteFill}>
+                <Defs>
+                  <LinearGradient id="focusArc" x1="0" y1="0" x2="1" y2="1">
+                    <Stop offset="0" stopColor={theme.accentGradient[0]} />
+                    <Stop offset="1" stopColor={theme.accentGradient[1]} />
+                  </LinearGradient>
+                </Defs>
+                {TICKS.map((i) => {
+                  const a = (i / 60) * 2 * Math.PI;
+                  const long = i % 5 === 0;
+                  const r1 = DIAL / 2 - 4;
+                  const r2 = r1 - (long ? 10 : 5);
+                  return (
+                    <Line
+                      key={i}
+                      x1={c + r1 * Math.sin(a)}
+                      y1={c - r1 * Math.cos(a)}
+                      x2={c + r2 * Math.sin(a)}
+                      y2={c - r2 * Math.cos(a)}
+                      stroke={long ? theme.secondaryText : theme.border}
+                      strokeWidth={long ? 2 : 1.2}
+                      strokeLinecap="round"
+                    />
+                  );
+                })}
+                <Circle cx={c} cy={c} r={R} stroke={theme.secondarySurface} strokeWidth={STROKE} fill="none" />
+                <Circle
+                  cx={c}
+                  cy={c}
+                  r={R}
+                  stroke="url(#focusArc)"
+                  strokeWidth={STROKE}
+                  strokeLinecap="round"
+                  fill="none"
+                  strokeDasharray={`${CIRC * Math.max(progress, 0.001)} ${CIRC}`}
+                  transform={`rotate(-90 ${c} ${c})`}
+                />
+              </Svg>
+              <Text style={[styles.timerText, TABULAR_NUMS_STYLE, { color: theme.text, fontFamily: FONTS.dotoBold }]}>
+                {isFinished ? '00:00' : formatDurationMMSS(remainingMs)}
               </Text>
-            </TouchableOpacity>
-          )}
-
-          <View style={styles.finishRow}>
-            <TouchableOpacity
-              accessibilityRole="button"
-              accessibilityLabel="Finish and mark task done"
-              style={[
-                styles.finishBtn,
-                {
-                  backgroundColor: isFinished ? theme.primaryOlive : theme.primarySurface,
-                  borderColor: isFinished ? theme.primaryOlive : theme.border,
-                },
-              ]}
-              onPress={() => {
-                void finishFocus('done');
-              }}
-            >
-              <Text
-                style={{
-                  color: isFinished ? theme.background : theme.text,
-                  fontWeight: '700',
-                  fontSize: 14,
-                }}
-              >
-                ✓ Done
+              <Text style={[styles.elapsedLabel, TABULAR_NUMS_STYLE, { color: theme.secondaryText, fontFamily: FONTS.urbanistSemiBold }]}>
+                {elapsedMinutes} of {activeSession.plannedMinutes} min
               </Text>
-            </TouchableOpacity>
+            </View>
 
-            <TouchableOpacity
-              accessibilityRole="button"
-              accessibilityLabel="Finish partly done"
-              style={[
-                styles.finishBtn,
-                { backgroundColor: theme.primarySurface, borderColor: theme.border },
-              ]}
-              onPress={() => {
-                void finishFocus('partly_done');
-              }}
-            >
-              <Text style={{ color: theme.text, fontWeight: '600', fontSize: 14 }}>
-                ◐ Partly Done
-              </Text>
-            </TouchableOpacity>
-          </View>
-
-          <TouchableOpacity
-            accessibilityRole="button"
-            accessibilityLabel="Stop focus session without logging"
-            style={styles.stopLink}
-            onPress={() => {
-              void finishFocus('stop');
-            }}
-          >
-            <Text style={{ color: '#EF4444', fontSize: 13.5, fontWeight: '600' }}>
-              Stop Session
+            <Text style={[styles.statsNote, TABULAR_NUMS_STYLE, { color: theme.secondaryText, fontFamily: FONTS.urbanistMedium }]}>
+              Today {stats.todayFocusedMinutes}m focused · {stats.currentStreakDays}-day streak
             </Text>
-          </TouchableOpacity>
-        </View>
-      </SafeAreaView>
+          </View>
+
+          <View style={styles.controlsArea}>
+            {!isFinished && (
+              <PillButton
+                size="lg"
+                icon={isPaused ? Play : Pause}
+                label={isPaused ? 'Resume' : 'Pause'}
+                accessibilityLabel={isPaused ? 'Resume focus timer' : 'Pause focus timer'}
+                onPress={() => {
+                  setNowMs(Date.now());
+                  void (isPaused ? resumeFocus() : pauseFocus());
+                }}
+              />
+            )}
+            <View style={styles.finishRow}>
+              <PillButton
+                grow
+                icon={Check}
+                label="Done"
+                variant={isFinished ? 'filled' : 'tonal'}
+                accessibilityLabel="Finish and mark task done"
+                onPress={() => void finishFocus('done')}
+              />
+              <PillButton
+                grow
+                icon={Contrast}
+                label="Partly done"
+                variant="tonal"
+                accessibilityLabel="Finish partly done"
+                onPress={() => void finishFocus('partly_done')}
+              />
+            </View>
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel="Stop focus session without logging"
+              style={styles.stopLink}
+              onPress={() => void finishFocus('stop')}
+            >
+              <Text style={[styles.stopText, { color: theme.error, fontFamily: FONTS.urbanistSemiBold }]}>
+                Stop without logging
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </SafeAreaView>
+      </View>
     </Modal>
   );
 };
 
 const styles = StyleSheet.create({
+  root: { flex: 1 },
   safeArea: {
     flex: 1,
     paddingHorizontal: 24,
     paddingTop: Platform.OS === 'android' ? 20 : 12,
-    paddingBottom: 32,
+    paddingBottom: 24,
     justifyContent: 'space-between',
   },
   topRow: {
@@ -201,77 +207,55 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
   },
-  eyebrow: { fontSize: 12, letterSpacing: 1.4 },
+  screenTitle: { fontSize: 28, letterSpacing: -0.4 },
   minimizeBtn: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 16,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   centerBody: {
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 16,
+    paddingVertical: 12,
   },
   taskTitle: {
     fontSize: 24,
+    lineHeight: 30,
     textAlign: 'center',
-    marginBottom: 8,
+    marginBottom: 6,
   },
   subtitle: {
-    fontSize: 13,
+    fontSize: 14,
     textAlign: 'center',
-    marginBottom: 28,
-  },
-  timerCircle: {
-    width: 230,
-    height: 230,
-    borderRadius: 115,
-    borderWidth: 2,
-    alignItems: 'center',
-    justifyContent: 'center',
     marginBottom: 24,
   },
+  dial: {
+    width: DIAL,
+    height: DIAL,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 20,
+  },
   timerText: {
-    fontSize: 50,
-    letterSpacing: 2,
+    fontSize: 54,
   },
   elapsedLabel: {
-    fontSize: 13,
-    marginTop: 8,
+    fontSize: 14,
+    marginTop: 4,
   },
-  progressTrack: {
-    width: '100%',
-    height: 8,
-    borderRadius: 4,
-    overflow: 'hidden',
-    marginBottom: 14,
-  },
-  progressFill: {
-    height: '100%',
-    borderRadius: 4,
-  },
-  statsNote: { fontSize: 12.5 },
-  controlsArea: { gap: 12 },
-  primaryBtn: {
-    borderRadius: 20,
-    paddingVertical: 16,
-    alignItems: 'center',
-  },
-  primaryBtnText: { fontSize: 16 },
+  statsNote: { fontSize: 13.5 },
+  controlsArea: { gap: 10 },
   finishRow: {
     flexDirection: 'row',
-    gap: 12,
-  },
-  finishBtn: {
-    flex: 1,
-    borderRadius: 18,
-    borderWidth: 1,
-    paddingVertical: 14,
-    alignItems: 'center',
+    gap: 10,
   },
   stopLink: {
+    minHeight: 48,
     alignItems: 'center',
-    paddingVertical: 10,
+    justifyContent: 'center',
   },
+  stopText: { fontSize: 14 },
 });

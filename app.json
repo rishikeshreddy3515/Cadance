@@ -1,12 +1,12 @@
 {
   "expo": {
-    "name": "Lifestack",
+    "name": "Cadence",
     "slug": "lifestack",
     "scheme": "mylifestack",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "backgroundColor": "#161C14",
+    "backgroundColor": "#120F0E",
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true,

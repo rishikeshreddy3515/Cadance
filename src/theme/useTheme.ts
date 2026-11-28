@@ -52,7 +52,7 @@ export const useTheme = create<ThemeState>((set, get) => {
     },
     getActivityColor: (activity: CadenceActivity) => {
       const spec = ACTIVITY_COLORS[activity];
-      if (!spec) return get().theme.primaryOlive;
+      if (!spec) return get().theme.accent;
       return get().isDark ? spec.dark : spec.light;
     },
   };

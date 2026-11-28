@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import {
-  ActivityIndicator,
   Alert,
   Linking,
   Platform,
@@ -28,7 +27,10 @@ import { TimeField } from '../components/common/TimeField';
 import { useTheme } from '../theme/useTheme';
 import { FONTS, TABULAR_NUMS_STYLE } from '../theme/typography';
 import { DotMatrixBackground } from '../components/common/DotMatrixBackground';
-import { CadenceTabBar, NavTab } from '../navigation/CadenceTabBar';
+import type { NavTab } from '../navigation/CadenceTabBar';
+import { PillButton } from '../components/ui/PillButton';
+import { Chip } from '../components/ui/Chip';
+import { GradientFill } from '../components/ui/GradientFill';
 import { RhythmSetupModal } from '../components/energy/RhythmSetupModal';
 import { TimetableImportModal } from '../components/timetable/TimetableImportModal';
 import { NotificationSettingsModal } from '../components/notifications/NotificationSettingsModal';
@@ -59,9 +61,6 @@ interface ProfileScreenProps {
 }
 
 export const ProfileScreen: React.FC<ProfileScreenProps> = ({
-  onNavigateTab,
-  onAddTask,
-  onLongPressAi,
   onOpenAuth,
   onOpenConnect,
   onResetOnboarding,
@@ -199,6 +198,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
     }
   };
 
+  const cardStyle = { backgroundColor: theme.cardGlassBg, borderColor: theme.cardGlassBorder };
   const hasHealthData = dailyBiometrics?.source === 'measured';
   const sleepMetric =
     hasHealthData && typeof dailyBiometrics?.sleepHours === 'number'
@@ -220,14 +220,14 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
 
       <SafeAreaView style={styles.safeArea}>
         <View style={styles.topHeaderRow}>
-          <Text style={[styles.screenHeading, { color: theme.text, fontFamily: FONTS.urbanistLight }]}>
+          <Text accessibilityRole="header" style={[styles.screenHeading, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
             Me
           </Text>
 
           <TouchableOpacity
             accessibilityRole="button"
             accessibilityLabel={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
-            style={[styles.iconBtn, { backgroundColor: theme.primarySurface, borderColor: theme.border }]}
+            style={[styles.iconBtn, cardStyle]}
             onPress={toggleTheme}
             activeOpacity={0.8}
           >
@@ -244,57 +244,32 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
           contentContainerStyle={[styles.scrollContent, { paddingBottom: bottomPad }]}
           showsVerticalScrollIndicator={false}
         >
-          <View style={[styles.card, { backgroundColor: theme.primarySurface, borderColor: theme.border }]}>
+          <View style={[styles.card, cardStyle]}>
             <View style={styles.userHeaderRow}>
-              <View style={[styles.accountIconBox, { backgroundColor: theme.primaryOlive }]}>
-                <User size={22} color={theme.onPrimaryOlive} strokeWidth={2.2} />
+              <View style={styles.accountIconBox}>
+                <GradientFill stops={theme.accentGradient} />
+                <User size={22} color={theme.onAccent} strokeWidth={2.2} />
               </View>
 
               <View style={styles.userInfoCol}>
                 <Text style={[styles.userNameText, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
                   {userEmail}
                 </Text>
-                <View style={styles.badgeRow}>
-                  <View style={[styles.userBadge, { backgroundColor: theme.secondarySurface }]}>
-                    <Text style={[styles.userBadgeText, { color: theme.secondaryText }]}>
-                      {isGuest ? 'LOCAL ONLY' : 'CLOUD SYNCED'} · {timeZone}
-                    </Text>
-                  </View>
-                </View>
+                <Chip tone="sky" label={`${isGuest ? 'Local only' : 'Cloud synced'} · ${timeZone}`} />
               </View>
             </View>
 
             {isGuest ? (
-              <TouchableOpacity
-                accessibilityRole="button"
-                accessibilityLabel="Sign in or create account"
-                style={[styles.primaryActionBtn, { backgroundColor: theme.primaryOlive }]}
-                onPress={onOpenAuth}
-                activeOpacity={0.85}
-              >
-                <Text style={[styles.primaryActionBtnText, { color: theme.onPrimaryOlive, fontFamily: FONTS.urbanistBold }]}>
-                  Sign in or create account
-                </Text>
-              </TouchableOpacity>
+              <PillButton label="Sign in or create account" onPress={onOpenAuth} />
             ) : (
-              <TouchableOpacity
-                accessibilityRole="button"
-                accessibilityLabel="Sign out"
-                style={[styles.signOutBtn, { borderColor: theme.border }]}
-                onPress={signOut}
-                activeOpacity={0.8}
-              >
-                <Text style={[styles.signOutBtnText, { color: theme.error, fontFamily: FONTS.urbanistSemiBold }]}>
-                  Sign out
-                </Text>
-              </TouchableOpacity>
+              <PillButton label="Sign out" variant="danger" onPress={signOut} />
             )}
           </View>
 
-          <View style={[styles.card, { backgroundColor: theme.primarySurface, borderColor: theme.border }]}>
+          <View style={[styles.card, cardStyle]}>
             <View style={styles.cardTitleRow}>
               <View style={{ flex: 1 }}>
-                <Text style={[styles.cardTitle, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
+                <Text accessibilityRole="header" style={[styles.cardTitle, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
                   My rhythm
                 </Text>
                 <Text style={[styles.rhythmMeta, { color: theme.secondaryText, fontFamily: FONTS.urbanistRegular }]}>
@@ -302,18 +277,13 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                 </Text>
               </View>
 
-              <TouchableOpacity
-                accessibilityRole="button"
+              <PillButton
+                label="Customize"
+                icon={SlidersHorizontal}
+                variant="tonal"
                 accessibilityLabel="Customize energy profile"
-                style={[styles.editPill, { backgroundColor: theme.secondarySurface, borderColor: theme.border }]}
                 onPress={() => setShowRhythmModal(true)}
-                activeOpacity={0.8}
-              >
-                <SlidersHorizontal size={14} color={theme.primaryOlive} strokeWidth={2.2} />
-                <Text style={[styles.editPillText, { color: theme.primaryOlive, fontFamily: FONTS.urbanistBold }]}>
-                  Customize
-                </Text>
-              </TouchableOpacity>
+              />
             </View>
 
             {rhythmError ? (
@@ -418,8 +388,8 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
             </View>
           </View>
 
-          <View style={[styles.card, { backgroundColor: theme.primarySurface, borderColor: theme.border }]}>
-            <Text style={[styles.cardTitle, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
+          <View style={[styles.card, cardStyle]}>
+            <Text accessibilityRole="header" style={[styles.cardTitle, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
               Connections
             </Text>
             <Text style={[styles.cardSubtitle, { color: theme.secondaryText, fontFamily: FONTS.urbanistRegular }]}>
@@ -435,19 +405,19 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
 
             <View style={styles.biometricsStrip}>
               <View style={[styles.bioTile, { backgroundColor: theme.secondarySurface }]}>
-                <Text style={[styles.bioLabel, { color: theme.secondaryText }]}>Sleep</Text>
+                <Text style={[styles.bioLabel, { color: theme.secondaryText, fontFamily: FONTS.urbanistMedium }]}>Sleep</Text>
                 <Text style={[styles.bioVal, TABULAR_NUMS_STYLE, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
                   {sleepMetric}
                 </Text>
               </View>
               <View style={[styles.bioTile, { backgroundColor: theme.secondarySurface }]}>
-                <Text style={[styles.bioLabel, { color: theme.secondaryText }]}>HRV</Text>
+                <Text style={[styles.bioLabel, { color: theme.secondaryText, fontFamily: FONTS.urbanistMedium }]}>HRV</Text>
                 <Text style={[styles.bioVal, TABULAR_NUMS_STYLE, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
                   {hrvMetric}
                 </Text>
               </View>
               <View style={[styles.bioTile, { backgroundColor: theme.secondarySurface }]}>
-                <Text style={[styles.bioLabel, { color: theme.secondaryText }]}>Resting HR</Text>
+                <Text style={[styles.bioLabel, { color: theme.secondaryText, fontFamily: FONTS.urbanistMedium }]}>Resting HR</Text>
                 <Text style={[styles.bioVal, TABULAR_NUMS_STYLE, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
                   {hrMetric}
                 </Text>
@@ -456,86 +426,63 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
 
             {syncMessage ? (
               <View style={[styles.syncFeedbackBox, { backgroundColor: theme.secondarySurface, borderColor: theme.border }]}>
-                <Text style={[styles.syncFeedbackText, { color: theme.text }]}>{syncMessage}</Text>
+                <Text style={[styles.syncFeedbackText, { color: theme.text, fontFamily: FONTS.urbanistMedium }]}>{syncMessage}</Text>
               </View>
             ) : null}
 
             <View style={styles.integrationBtns}>
-              <TouchableOpacity
-                accessibilityRole="button"
+              <PillButton
+                label="Sync now"
+                icon={RefreshCw}
+                variant="tonal"
+                grow
+                loading={isSyncing}
                 accessibilityLabel="Sync health and calendar sources"
-                style={[styles.syncBtn, { flex: 1, backgroundColor: theme.secondarySurface, borderColor: theme.border }]}
                 onPress={handleSyncAll}
-                disabled={isSyncing}
-                activeOpacity={0.8}
-              >
-                {isSyncing ? (
-                  <ActivityIndicator size="small" color={theme.primaryOlive} />
-                ) : (
-                  <>
-                    <RefreshCw size={15} color={theme.text} strokeWidth={2} />
-                    <Text style={[styles.syncBtnText, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
-                      Sync now
-                    </Text>
-                  </>
-                )}
-              </TouchableOpacity>
-
+              />
               {onOpenConnect ? (
-                <TouchableOpacity
-                  accessibilityRole="button"
+                <PillButton
+                  label="Connections"
+                  icon={Link2}
+                  variant="tonal"
+                  grow
                   accessibilityLabel="Manage connections"
-                  style={[styles.syncBtn, { flex: 1, backgroundColor: theme.secondarySurface, borderColor: theme.border }]}
                   onPress={onOpenConnect}
-                  activeOpacity={0.8}
-                >
-                  <Link2 size={15} color={theme.primaryOlive} strokeWidth={2} />
-                  <Text style={[styles.syncBtnText, { color: theme.primaryOlive, fontFamily: FONTS.urbanistSemiBold }]}>
-                    Connections
-                  </Text>
-                </TouchableOpacity>
+                />
               ) : null}
             </View>
 
-            <TouchableOpacity
-              accessibilityRole="button"
-              accessibilityLabel="Import or manage class timetable"
-              style={[styles.syncBtn, { marginTop: 10, backgroundColor: theme.secondarySurface, borderColor: theme.border }]}
-              onPress={() => setShowTimetableModal(true)}
-              activeOpacity={0.8}
-            >
-              <CalendarDays size={16} color={theme.text} strokeWidth={2} />
-              <Text style={[styles.syncBtnText, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
-                Import timetable
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              accessibilityRole="button"
-              accessibilityLabel="Notification and quiet hours settings"
-              style={[styles.syncBtn, { marginTop: 10, backgroundColor: theme.secondarySurface, borderColor: theme.border }]}
-              onPress={() => setShowNotificationModal(true)}
-              activeOpacity={0.8}
-            >
-              <Bell size={16} color={theme.text} strokeWidth={2} />
-              <Text style={[styles.syncBtnText, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
-                Notifications and quiet hours
-              </Text>
-            </TouchableOpacity>
+            <View style={styles.stackedBtns}>
+              <PillButton
+                label="Import timetable"
+                icon={CalendarDays}
+                variant="outline"
+                accessibilityLabel="Import or manage class timetable"
+                onPress={() => setShowTimetableModal(true)}
+              />
+              <PillButton
+                label="Notifications and quiet hours"
+                icon={Bell}
+                variant="outline"
+                accessibilityLabel="Notification and quiet hours settings"
+                onPress={() => setShowNotificationModal(true)}
+              />
+            </View>
           </View>
 
-          <View style={[styles.card, { backgroundColor: theme.primarySurface, borderColor: theme.border }]}>
-            <Text style={[styles.cardTitle, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
+          <View style={[styles.card, cardStyle]}>
+            <Text accessibilityRole="header" style={[styles.cardTitle, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
               About and feedback
             </Text>
             <Text style={[styles.cardSubtitle, { color: theme.secondaryText, fontFamily: FONTS.urbanistRegular }]}>
               Send notes on what felt easy, confusing, or broken.
             </Text>
 
-            <TouchableOpacity
-              accessibilityRole="button"
+            <PillButton
+              label="Send feedback"
+              icon={Mail}
+              variant="tonal"
               accessibilityLabel="Send feedback by email"
-              style={[styles.syncBtn, { backgroundColor: theme.secondarySurface, borderColor: theme.border }]}
               onPress={() => {
                 const version = appConfig.expo?.version || FALLBACK_APP_VERSION;
                 const url = buildFeedbackMailtoUrl(version, Platform.OS);
@@ -543,13 +490,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                   Alert.alert('Send feedback', `Email feedback anytime to ${FEEDBACK_EMAIL}`);
                 });
               }}
-              activeOpacity={0.8}
-            >
-              <Mail size={16} color={theme.text} strokeWidth={2} />
-              <Text style={[styles.syncBtnText, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
-                Send feedback
-              </Text>
-            </TouchableOpacity>
+            />
 
             <View style={styles.versionRow}>
               <Text style={[styles.versionLabel, { color: theme.secondaryText, fontFamily: FONTS.urbanistMedium }]}>
@@ -562,26 +503,14 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
           </View>
 
           {onResetOnboarding ? (
-            <TouchableOpacity
-              accessibilityRole="button"
+            <PillButton
+              label="Run initial setup again"
+              variant="outline"
               accessibilityLabel="Re-run setup flow"
-              style={[styles.resetCard, { borderColor: theme.border }]}
               onPress={onResetOnboarding}
-              activeOpacity={0.75}
-            >
-              <Text style={[styles.resetText, { color: theme.secondaryText, fontFamily: FONTS.urbanistMedium }]}>
-                Run initial setup again
-              </Text>
-            </TouchableOpacity>
+            />
           ) : null}
         </ScrollView>
-
-        <CadenceTabBar
-          activeTab="Profile"
-          onSelectTab={onNavigateTab || (() => {})}
-          onPressAdd={onAddTask || (() => {})}
-          onLongPressAi={onLongPressAi}
-        />
 
         <RhythmSetupModal
           visible={showRhythmModal}
@@ -604,7 +533,7 @@ const styles = StyleSheet.create({
   container: { flex: 1 },
   safeArea: {
     flex: 1,
-    paddingTop: Platform.OS === 'android' ? (StatusBar.currentHeight || 28) + 8 : 0,
+    paddingTop: Platform.OS === 'android' ? (StatusBar.currentHeight || 28) + 4 : 0,
   },
   topHeaderRow: {
     flexDirection: 'row',
@@ -614,7 +543,7 @@ const styles = StyleSheet.create({
     paddingTop: 12,
     paddingBottom: 8,
   },
-  screenHeading: { fontSize: 32 },
+  screenHeading: { fontSize: 32, letterSpacing: -0.5 },
   iconBtn: {
     width: 48,
     height: 48,
@@ -627,9 +556,9 @@ const styles = StyleSheet.create({
   scrollContent: {
     paddingHorizontal: 20,
     paddingTop: 12,
-    gap: 16,
+    gap: 14,
   },
-  card: { borderRadius: 22, borderWidth: 1, padding: 18 },
+  card: { borderRadius: 26, borderWidth: 1, padding: 18 },
   userHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -637,32 +566,15 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   accountIconBox: {
-    width: 46,
-    height: 46,
-    borderRadius: 14,
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  userInfoCol: { flex: 1 },
-  userNameText: { fontSize: 16, marginBottom: 4 },
-  badgeRow: { flexDirection: 'row' },
-  userBadge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 },
-  userBadgeText: { fontSize: 10.5, fontWeight: '700', letterSpacing: 0.6 },
-  primaryActionBtn: {
-    minHeight: 48,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  primaryActionBtnText: { fontSize: 15 },
-  signOutBtn: {
-    minHeight: 48,
-    borderRadius: 14,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  signOutBtnText: { fontSize: 14 },
+  userInfoCol: { flex: 1, gap: 6 },
+  userNameText: { fontSize: 16.5 },
   cardTitleRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -671,26 +583,16 @@ const styles = StyleSheet.create({
     gap: 10,
     marginBottom: 14,
   },
-  cardTitle: { fontSize: 18 },
-  rhythmMeta: { fontSize: 13, marginTop: 2 },
-  editPill: {
-    minHeight: 48,
-    paddingHorizontal: 14,
-    borderRadius: 14,
-    borderWidth: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  editPillText: { fontSize: 13 },
+  cardTitle: { fontSize: 20, letterSpacing: -0.2 },
+  rhythmMeta: { fontSize: 13.5, marginTop: 2 },
   rhythmErrorText: {
     fontSize: 13,
     marginBottom: 10,
   },
   rhythmList: { gap: 10 },
-  windowGroupLabel: { fontSize: 12.5, marginTop: 4 },
+  windowGroupLabel: { fontSize: 13, marginTop: 6 },
   pairRow: { flexDirection: 'row', gap: 10 },
-  cardSubtitle: { fontSize: 13, marginTop: 4, marginBottom: 14, lineHeight: 18 },
+  cardSubtitle: { fontSize: 13.5, marginTop: 4, marginBottom: 14, lineHeight: 19 },
   biometricsStrip: {
     flexDirection: 'row',
     gap: 8,
@@ -698,41 +600,23 @@ const styles = StyleSheet.create({
   },
   bioTile: {
     flex: 1,
-    borderRadius: 12,
-    paddingHorizontal: 10,
-    paddingVertical: 10,
+    borderRadius: 18,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
     alignItems: 'flex-start',
     gap: 4,
   },
-  bioLabel: { fontSize: 11.5 },
-  bioVal: { fontSize: 15 },
+  bioLabel: { fontSize: 12 },
+  bioVal: { fontSize: 17 },
   syncFeedbackBox: {
-    borderRadius: 12,
+    borderRadius: 16,
     borderWidth: 1,
-    padding: 10,
+    padding: 12,
     marginBottom: 12,
   },
-  syncFeedbackText: { fontSize: 12.5, lineHeight: 17 },
+  syncFeedbackText: { fontSize: 13, lineHeight: 18 },
   integrationBtns: { flexDirection: 'row', gap: 10 },
-  syncBtn: {
-    minHeight: 48,
-    borderRadius: 14,
-    borderWidth: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    paddingHorizontal: 12,
-  },
-  syncBtnText: { fontSize: 14 },
-  resetCard: {
-    minHeight: 48,
-    borderRadius: 14,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  resetText: { fontSize: 13.5 },
+  stackedBtns: { gap: 10, marginTop: 10 },
   versionRow: {
     marginTop: 14,
     flexDirection: 'row',

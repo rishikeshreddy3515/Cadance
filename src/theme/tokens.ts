@@ -10,8 +10,8 @@ export const SPACING = {
 export const RADIUS = {
   sm: 10,
   md: 14,
-  lg: 18,
-  xl: 24,
+  lg: 20,
+  xl: 26,
   pill: 999,
 } as const;
 
@@ -62,4 +62,21 @@ export function contrastRatio(hexA: string, hexB: string): number {
   const lighter = Math.max(l1, l2);
   const darker = Math.min(l1, l2);
   return (lighter + 0.05) / (darker + 0.05);
+}
+
+/** Opacity of the phase glow drawn behind the Today greeting. */
+export const PHASE_GLOW_OPACITY = 0.38;
+
+/** Composites `fgHex` at `alpha` over `bgHex`; returns an opaque hex. */
+export function blendHex(fgHex: string, bgHex: string, alpha: number): string {
+  const fg = parseHexColor(fgHex);
+  const bg = parseHexColor(bgHex);
+  const mix = fg.map((c, i) => Math.round(c * alpha + bg[i] * (1 - alpha)));
+  return '#' + mix.map((c) => c.toString(16).padStart(2, '0')).join('');
+}
+
+/** `#RRGGBB` + alpha -> `rgba()` string, for translucent fills derived from theme colours. */
+export function withAlpha(hex: string, alpha: number): string {
+  const [r, g, b] = parseHexColor(hex);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }

@@ -1,6 +1,7 @@
 /**
- * CADENCE Botanical Theme & Color System
- * Strictly aligns with ARCHITECTURE.md and design_reference mockups
+ * CADENCE "Dusk / Ember" theme.
+ * Warm near-black ground, peach-to-ember action colour, and phase gradients that
+ * tint the screen by the user's current circadian phase (see phaseGradientFor).
  */
 
 export type ThemeMode = 'dark' | 'light';
@@ -10,14 +11,21 @@ export interface SurfaceTint {
   text: string;
 }
 
+export type GradientStops = readonly [string, string];
+
+/** Energy phases collapsed to the four colour moods the UI shows. */
+export type PhaseMood = 'peak' | 'boost' | 'slump' | 'rest';
+
 export interface CadenceTheme {
   mode: ThemeMode;
   background: string;
   primarySurface: string;
   secondarySurface: string;
-  primaryOlive: string;
-  onPrimaryOlive: string;
-  butterAccent: string;
+  accent: string;
+  onAccent: string;
+  /** Peach -> ember. Used for the add button, focus ring and selected rings; never behind body text. */
+  accentGradient: GradientStops;
+  phaseGradients: Record<PhaseMood, GradientStops>;
   text: string;
   secondaryText: string;
   error: string;
@@ -26,10 +34,15 @@ export interface CadenceTheme {
   cardGlassBorder: string;
   dotColor: string;
   tints: {
-    oliveTint: SurfaceTint;
+    accentTint: SurfaceTint;
     peachTint: SurfaceTint;
     lavenderTint: SurfaceTint;
     tealTint: SurfaceTint;
+  };
+  /** Solid pastel tags (inspiration-style chips) with dark text in both themes. */
+  pastel: {
+    peach: SurfaceTint;
+    sky: SurfaceTint;
   };
   indicators: {
     peak: string;
@@ -42,63 +55,99 @@ export interface CadenceTheme {
 
 export const MoonlightTheme: CadenceTheme = {
   mode: 'dark',
-  background: '#161C14',
-  primarySurface: '#1D241A', // Deep botanical charcoal
-  secondarySurface: '#262E21',
-  primaryOlive: '#B7D36A',
-  onPrimaryOlive: '#111214',
-  butterAccent: '#F2CC68',
-  text: '#F5F5F5',
-  secondaryText: '#A5ABA2',
-  error: '#FCA5A5',
-  border: '#2E3829',
-  cardGlassBg: 'rgba(255, 255, 255, 0.07)',
-  cardGlassBorder: 'rgba(255, 255, 255, 0.14)',
-  dotColor: 'rgba(255, 255, 255, 0.08)',
+  background: '#120F0E',
+  primarySurface: '#1C1715',
+  secondarySurface: '#27201D',
+  accent: '#F2A07B',
+  onAccent: '#1A0F0A',
+  accentGradient: ['#F6B596', '#E8622C'],
+  phaseGradients: {
+    peak: ['#E8622C', '#7A2410'],
+    boost: ['#F2A07B', '#8A3A1C'],
+    slump: ['#D9962B', '#6B3F0E'],
+    rest: ['#2A4BD7', '#0E1A55'],
+  },
+  text: '#F7F1EC',
+  secondaryText: '#B3A69E',
+  error: '#FF9B8A',
+  border: '#332A26',
+  cardGlassBg: 'rgba(255, 240, 230, 0.08)',
+  cardGlassBorder: 'rgba(255, 240, 230, 0.14)',
+  dotColor: 'rgba(255, 240, 230, 0.05)',
   tints: {
-    oliveTint: { bg: '#2E3829', text: '#B9D49B' },
-    peachTint: { bg: '#352923', text: '#EBB195' },
-    lavenderTint: { bg: '#2C2638', text: '#C9BCEB' },
-    tealTint: { bg: '#203235', text: '#95C9D1' },
+    accentTint: { bg: '#3A2419', text: '#F6B999' },
+    peachTint: { bg: '#3D2418', text: '#F6B999' },
+    lavenderTint: { bg: '#2A2540', text: '#CFC4F2' },
+    tealTint: { bg: '#1B2B3A', text: '#A9CDEB' },
+  },
+  pastel: {
+    peach: { bg: '#F4AE8C', text: '#2A1209' },
+    sky: { bg: '#CFE2EE', text: '#12303F' },
   },
   indicators: {
-    peak: '#B7D36A',
-    meal: '#68E78E',
-    slump: '#FFC531',
-    caffeineCutoff: '#FF3B30',
-    badgeRed: '#FF3B30',
+    peak: '#F2A07B',
+    meal: '#7FD99A',
+    slump: '#F2C15C',
+    caffeineCutoff: '#FF7A6B',
+    badgeRed: '#FF5A4A',
   },
 };
 
 export const DaylightTheme: CadenceTheme = {
   mode: 'light',
-  background: '#F4F1EA',
-  primarySurface: '#FCFBF7', // Clean, warm white
-  secondarySurface: '#EDE9DF',
-  primaryOlive: '#4A752E',
-  onPrimaryOlive: '#FFFFFF',
-  butterAccent: '#C88A2B',
-  text: '#161C14',
-  secondaryText: '#525C4D',
-  error: '#B91C1C',
-  border: '#D9D4C7',
-  cardGlassBg: 'rgba(255, 255, 255, 0.85)',
-  cardGlassBorder: 'rgba(0, 0, 0, 0.08)',
-  dotColor: 'rgba(0, 0, 0, 0.05)',
+  background: '#F7F2EE',
+  primarySurface: '#FFFFFF',
+  secondarySurface: '#EFE7E1',
+  accent: '#A84A24',
+  onAccent: '#FFFFFF',
+  accentGradient: ['#E0784A', '#A84A24'],
+  phaseGradients: {
+    peak: ['#F6A07A', '#F7F2EE'],
+    boost: ['#F8C2A6', '#F7F2EE'],
+    slump: ['#F2CF8A', '#F7F2EE'],
+    rest: ['#A9BBF5', '#F7F2EE'],
+  },
+  text: '#1A1310',
+  secondaryText: '#5E504A',
+  error: '#B3261E',
+  border: '#E2D6CE',
+  cardGlassBg: 'rgba(255, 255, 255, 0.72)',
+  cardGlassBorder: 'rgba(60, 30, 15, 0.10)',
+  dotColor: 'rgba(60, 30, 15, 0.05)',
   tints: {
-    oliveTint: { bg: '#E4E9D8', text: '#2E3B23' },
-    peachTint: { bg: '#EFE3DC', text: '#6E3E2C' },
-    lavenderTint: { bg: '#E6E2EE', text: '#4A3B69' },
-    tealTint: { bg: '#DDEAE9', text: '#215359' },
+    accentTint: { bg: '#F8E2D6', text: '#6E2E12' },
+    peachTint: { bg: '#F8E2D6', text: '#6E2E12' },
+    lavenderTint: { bg: '#E9E4F7', text: '#3D3168' },
+    tealTint: { bg: '#DDEBF5', text: '#1C4560' },
+  },
+  pastel: {
+    peach: { bg: '#F4AE8C', text: '#2A1209' },
+    sky: { bg: '#CFE2EE', text: '#12303F' },
   },
   indicators: {
-    peak: '#4A752E',
-    meal: '#3E9F5E',
-    slump: '#D49B1E',
-    caffeineCutoff: '#E03126',
-    badgeRed: '#E03126',
+    peak: '#A84A24',
+    meal: '#2F7D4A',
+    slump: '#9A6400',
+    caffeineCutoff: '#C0281C',
+    badgeRed: '#D3261A',
   },
 };
+
+/** Maps the engine's phase keys to a colour mood. */
+export function phaseMoodFor(phaseKey: string): PhaseMood {
+  switch (phaseKey) {
+    case 'peak':
+      return 'peak';
+    case 'second_wind':
+    case 'cortisol':
+    case 'steady':
+      return 'boost';
+    case 'slump':
+      return 'slump';
+    default:
+      return 'rest';
+  }
+}
 
 export type CadenceActivity =
   | 'deep_work'

@@ -12,7 +12,10 @@ import {
 } from 'react-native';
 import { BookOpen, CalendarDays, Check, Plus, RefreshCw } from 'lucide-react-native';
 import { SafeAreaView, useTabBarBottomPadding } from '../components/common/SafeArea';
+import Svg, { Circle } from 'react-native-svg';
 import { DotMatrixBackground } from '../components/common/DotMatrixBackground';
+import { PillButton } from '../components/ui/PillButton';
+import { Chip } from '../components/ui/Chip';
 import { TimetableImportModal } from '../components/timetable/TimetableImportModal';
 import { useTheme } from '../theme/useTheme';
 import { FONTS, TABULAR_NUMS_STYLE } from '../theme/typography';
@@ -129,7 +132,7 @@ export const WeekScreen: React.FC<WeekScreenProps> = ({ onEditTask, onAddTask })
   const isLoadingInitial =
     (tasksLoading || timetableLoading) && tasks.length === 0 && timetableClasses.length === 0;
   const combinedError = tasksError || timetableError;
-  const errorColor = theme.error;
+  const cardStyle = { backgroundColor: theme.cardGlassBg, borderColor: theme.cardGlassBorder };
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
@@ -143,56 +146,40 @@ export const WeekScreen: React.FC<WeekScreenProps> = ({ onEditTask, onAddTask })
           <RefreshControl
             refreshing={refreshing}
             onRefresh={() => void handleRefresh()}
-            tintColor={theme.primaryOlive}
+            tintColor={theme.accent}
+            colors={[theme.accent]}
           />
         }
       >
         <View style={styles.header}>
           <View style={styles.headerTextWrap}>
-            <Text style={[styles.headerTitle, { color: theme.text }]}>Week</Text>
+            <Text accessibilityRole="header" style={[styles.headerTitle, { color: theme.text }]}>
+              Your <Text style={styles.headerTitleBold}>week</Text>
+            </Text>
             <Text style={[styles.headerSubtitle, { color: theme.secondaryText }]}>
               Next 7 days of tasks and classes
             </Text>
           </View>
 
-          <TouchableOpacity
-            onPress={() => setShowTimetableModal(true)}
-            accessibilityRole="button"
+          <PillButton
+            label="Import timetable"
+            icon={BookOpen}
+            variant="outline"
             accessibilityLabel="Import class timetable"
-            style={[
-              styles.importBtn,
-              {
-                backgroundColor: theme.primarySurface,
-                borderColor: theme.border,
-              },
-            ]}
-          >
-            <BookOpen size={15} color={theme.primaryOlive} strokeWidth={2} />
-            <Text style={[styles.importBtnText, { color: theme.text }]}>
-              Import timetable
-            </Text>
-          </TouchableOpacity>
+            onPress={() => setShowTimetableModal(true)}
+          />
         </View>
 
         {combinedError ? (
-          <View
-            style={[
-              styles.errorBanner,
-              { backgroundColor: theme.primarySurface, borderColor: errorColor },
-            ]}
-          >
-            <Text style={[styles.errorText, { color: errorColor }]}>
-              {combinedError}
-            </Text>
-            <TouchableOpacity
-              onPress={() => void handleRefresh()}
-              accessibilityRole="button"
+          <View style={[styles.errorBanner, { backgroundColor: theme.primarySurface, borderColor: theme.error }]}>
+            <Text style={[styles.errorText, { color: theme.error }]}>{combinedError}</Text>
+            <PillButton
+              label="Retry"
+              icon={RefreshCw}
+              variant="danger"
               accessibilityLabel="Retry loading schedule"
-              style={[styles.retryBtn, { borderColor: errorColor }]}
-            >
-              <RefreshCw size={14} color={errorColor} />
-              <Text style={[styles.retryText, { color: errorColor }]}>Retry</Text>
-            </TouchableOpacity>
+              onPress={() => void handleRefresh()}
+            />
           </View>
         ) : null}
 
@@ -204,48 +191,71 @@ export const WeekScreen: React.FC<WeekScreenProps> = ({ onEditTask, onAddTask })
           {weekDays.map((day) => {
             const isSelected = day.dateStr === selectedDay.dateStr;
             const totalItems = day.taskCount + day.classCount;
+            // The ring fills with the day's load: a quarter per item, full at four or more.
+            const load = Math.min(totalItems / 4, 1);
             return (
               <TouchableOpacity
                 key={day.dateStr}
                 onPress={() => setSelectedDateStr(day.dateStr)}
                 accessibilityRole="tab"
                 accessibilityState={{ selected: isSelected }}
-                accessibilityLabel={`${day.fullDateLabel}, ${formatPlannedTasksCount(day.taskCount)}`}
-                style={[
-                  styles.dayPill,
-                  {
-                    backgroundColor: isSelected ? theme.primaryOlive : theme.primarySurface,
-                    borderColor: isSelected ? theme.primaryOlive : theme.border,
-                  },
-                ]}
+                accessibilityLabel={`${day.fullDateLabel}, ${formatPlannedTasksCount(day.taskCount)}${
+                  day.classCount > 0 ? `, ${day.classCount} ${day.classCount === 1 ? 'class' : 'classes'}` : ''
+                }`}
+                style={styles.dayCol}
+                activeOpacity={0.8}
               >
                 <Text
                   style={[
                     styles.dayShort,
-                    { color: isSelected ? theme.onPrimaryOlive : theme.secondaryText },
+                    {
+                      color: isSelected ? theme.text : theme.secondaryText,
+                      fontFamily: isSelected ? FONTS.urbanistBold : FONTS.urbanistSemiBold,
+                    },
                   ]}
                   numberOfLines={1}
                 >
                   {day.shortDayLabel}
                 </Text>
-                <Text
-                  style={[
-                    styles.dayNumber,
-                    TABULAR_NUMS_STYLE,
-                    { color: isSelected ? theme.onPrimaryOlive : theme.text },
-                  ]}
-                >
-                  {day.dayNumberLabel}
-                </Text>
-                <View style={styles.dotSlot}>
-                  {totalItems > 0 ? (
-                    <View
-                      style={[
-                        styles.dayDot,
-                        { backgroundColor: isSelected ? theme.onPrimaryOlive : theme.primaryOlive },
-                      ]}
-                    />
-                  ) : null}
+                <View style={styles.dayRingWrap}>
+                  <Svg width={DAY_RING} height={DAY_RING} style={StyleSheet.absoluteFill}>
+                    {isSelected ? (
+                      <Circle cx={DAY_RING / 2} cy={DAY_RING / 2} r={DAY_RING / 2} fill={theme.accent} />
+                    ) : (
+                      <>
+                        <Circle
+                          cx={DAY_RING / 2}
+                          cy={DAY_RING / 2}
+                          r={RING_R}
+                          stroke={theme.border}
+                          strokeWidth={RING_STROKE}
+                          fill="none"
+                        />
+                        {load > 0 ? (
+                          <Circle
+                            cx={DAY_RING / 2}
+                            cy={DAY_RING / 2}
+                            r={RING_R}
+                            stroke={theme.accent}
+                            strokeWidth={RING_STROKE}
+                            strokeLinecap="round"
+                            fill="none"
+                            strokeDasharray={`${RING_CIRC * load} ${RING_CIRC}`}
+                            transform={`rotate(-90 ${DAY_RING / 2} ${DAY_RING / 2})`}
+                          />
+                        ) : null}
+                      </>
+                    )}
+                  </Svg>
+                  <Text
+                    style={[
+                      styles.dayNumber,
+                      TABULAR_NUMS_STYLE,
+                      { color: isSelected ? theme.onAccent : theme.text },
+                    ]}
+                  >
+                    {day.dayNumberLabel}
+                  </Text>
                 </View>
               </TouchableOpacity>
             );
@@ -253,51 +263,30 @@ export const WeekScreen: React.FC<WeekScreenProps> = ({ onEditTask, onAddTask })
         </ScrollView>
 
         <View style={styles.daySummaryRow}>
-          <Text style={[styles.selectedDayTitle, { color: theme.text }]}>
+          <Text accessibilityRole="header" style={[styles.selectedDayTitle, { color: theme.text }]}>
             {selectedDay.fullDateLabel}
           </Text>
-          <View style={styles.countGroup}>
-            <Text style={[styles.plannedCountText, TABULAR_NUMS_STYLE, { color: theme.secondaryText }]}>
-              {formatPlannedTasksCount(selectedDay.taskCount)}
-              {selectedDay.classCount > 0
-                ? ` · ${selectedDay.classCount} ${selectedDay.classCount === 1 ? 'class' : 'classes'}`
-                : ''}
-            </Text>
-          </View>
+          <Text style={[styles.plannedCountText, TABULAR_NUMS_STYLE, { color: theme.secondaryText }]}>
+            {formatPlannedTasksCount(selectedDay.taskCount)}
+            {selectedDay.classCount > 0
+              ? ` · ${selectedDay.classCount} ${selectedDay.classCount === 1 ? 'class' : 'classes'}`
+              : ''}
+          </Text>
         </View>
 
         {isLoadingInitial ? (
           <View style={styles.loadingState}>
-            <ActivityIndicator color={theme.primaryOlive} />
-            <Text style={[styles.loadingText, { color: theme.secondaryText }]}>
-              Loading your week...
-            </Text>
+            <ActivityIndicator color={theme.accent} />
+            <Text style={[styles.loadingText, { color: theme.secondaryText }]}>Loading your week...</Text>
           </View>
         ) : selectedDay.items.length === 0 ? (
-          <View
-            style={[
-              styles.emptyCard,
-              { backgroundColor: theme.primarySurface, borderColor: theme.border },
-            ]}
-          >
+          <View style={[styles.emptyCard, cardStyle]}>
             <CalendarDays size={26} color={theme.secondaryText} strokeWidth={1.8} />
-            <Text style={[styles.emptyTitle, { color: theme.text }]}>
-              Nothing planned for this day.
-            </Text>
+            <Text style={[styles.emptyTitle, { color: theme.text }]}>Nothing planned for this day.</Text>
             <Text style={[styles.emptySubtitle, { color: theme.secondaryText }]}>
               Add a task or import your class timetable to see it here.
             </Text>
-            {onAddTask ? (
-              <TouchableOpacity
-                onPress={onAddTask}
-                accessibilityRole="button"
-                accessibilityLabel="Add task"
-                style={[styles.emptyBtn, { backgroundColor: theme.primaryOlive }]}
-              >
-                <Plus size={16} color={theme.onPrimaryOlive} strokeWidth={2.4} />
-                <Text style={[styles.emptyBtnText, { color: theme.onPrimaryOlive }]}>Add task</Text>
-              </TouchableOpacity>
-            ) : null}
+            {onAddTask ? <PillButton label="Add task" icon={Plus} onPress={onAddTask} /> : null}
           </View>
         ) : (
           <View style={styles.list}>
@@ -307,19 +296,16 @@ export const WeekScreen: React.FC<WeekScreenProps> = ({ onEditTask, onAddTask })
               const taskObj = item.task;
               const isRunning = Boolean(taskObj && activeSession?.taskId === taskObj.id);
               const activitySpec = ACTIVITY_COLORS[item.category as keyof typeof ACTIVITY_COLORS];
-              const accentColor = activitySpec
-                ? isDark
-                  ? activitySpec.dark
-                  : activitySpec.light
-                : theme.primaryOlive;
+              const categoryColor = activitySpec ? (isDark ? activitySpec.dark : activitySpec.light) : theme.accent;
               const priorityBadge =
                 taskObj && PRIORITY_BADGE[taskObj.priority] ? PRIORITY_BADGE[taskObj.priority] : null;
               const repeatLabel =
-                taskObj?.repeatRule && taskObj.repeatRule !== 'none'
-                  ? `Repeats ${taskObj.repeatRule}`
-                  : null;
+                taskObj?.repeatRule && taskObj.repeatRule !== 'none' ? `Repeats ${taskObj.repeatRule}` : null;
+              const timeLabel = formatTimeRange(item.startTime, item.endTime, use24Hour);
 
               if (isClass || isEvent) {
+                // Fixed commitments read as solid pastel cards, set apart from movable tasks.
+                const ink = theme.pastel.sky.text;
                 return (
                   <TouchableOpacity
                     key={item.id}
@@ -327,55 +313,15 @@ export const WeekScreen: React.FC<WeekScreenProps> = ({ onEditTask, onAddTask })
                     onPress={isClass ? () => handleClassPress(item) : undefined}
                     disabled={!isClass}
                     accessibilityRole={isClass ? 'button' : undefined}
-                    accessibilityLabel={`${item.title}, ${item.categoryLabel}, ${formatTimeRange(
-                      item.startTime,
-                      item.endTime,
-                      use24Hour
-                    )}`}
-                    style={[
-                      styles.itemCard,
-                      {
-                        backgroundColor: theme.secondarySurface,
-                        borderColor: theme.border,
-                        borderLeftWidth: 3,
-                        borderLeftColor: theme.primaryOlive,
-                      },
-                    ]}
+                    accessibilityLabel={`${item.title}, ${item.categoryLabel}, ${timeLabel}`}
+                    style={[styles.itemCard, { backgroundColor: theme.pastel.sky.bg, borderColor: theme.pastel.sky.bg }]}
                   >
-                    <View style={styles.itemBody}>
-                      <View style={styles.topMetaRow}>
-                        <Text
-                          style={[
-                            styles.timeRange,
-                            TABULAR_NUMS_STYLE,
-                            { color: theme.secondaryText },
-                          ]}
-                        >
-                          {formatTimeRange(item.startTime, item.endTime, use24Hour)}
-                        </Text>
-                        <View
-                          style={[
-                            styles.classTag,
-                            {
-                              backgroundColor: theme.tints.oliveTint.bg,
-                              borderColor: theme.border,
-                            },
-                          ]}
-                        >
-                          <Text style={[styles.classTagText, { color: theme.tints.oliveTint.text }]}>
-                            {isClass ? 'Class' : item.categoryLabel}
-                          </Text>
-                        </View>
-                      </View>
-                      <Text style={[styles.itemTitle, { color: theme.text }]}>
-                        {item.title}
-                      </Text>
-                      {item.location ? (
-                        <Text style={[styles.itemDetail, { color: theme.secondaryText }]}>
-                          {item.location}
-                        </Text>
-                      ) : null}
+                    <View style={styles.topMetaRow}>
+                      <Chip label={isClass ? 'Class' : item.categoryLabel} tone="peach" />
+                      <Text style={[styles.timeRange, TABULAR_NUMS_STYLE, { color: ink }]}>{timeLabel}</Text>
                     </View>
+                    <Text style={[styles.itemTitle, { color: ink }]}>{item.title}</Text>
+                    {item.location ? <Text style={[styles.itemDetail, { color: ink }]}>{item.location}</Text> : null}
                   </TouchableOpacity>
                 );
               }
@@ -383,106 +329,64 @@ export const WeekScreen: React.FC<WeekScreenProps> = ({ onEditTask, onAddTask })
               return (
                 <View
                   key={item.id}
-                  style={[
-                    styles.itemCard,
-                    {
-                      backgroundColor: theme.primarySurface,
-                      borderColor: isRunning ? theme.primaryOlive : theme.border,
-                    },
-                  ]}
+                  style={[styles.itemCard, cardStyle, isRunning && { borderColor: theme.accent }]}
                 >
-                  {taskObj ? (
-                    <TouchableOpacity
-                      onPress={() => void toggleTaskCompletion(taskObj.id)}
-                      accessibilityRole="checkbox"
-                      accessibilityState={{ checked: taskObj.isCompleted }}
-                      accessibilityLabel={`Mark ${item.title} done`}
-                      style={styles.checkTouchArea}
-                    >
-                      <View
-                        style={[
-                          styles.checkCircle,
-                          {
-                            borderColor: taskObj.isCompleted ? theme.primaryOlive : theme.secondaryText,
-                            backgroundColor: taskObj.isCompleted ? theme.primaryOlive : 'transparent',
-                          },
-                        ]}
-                      >
-                        {taskObj.isCompleted ? (
-                          <Check size={13} color={theme.onPrimaryOlive} strokeWidth={3} />
-                        ) : null}
-                      </View>
-                    </TouchableOpacity>
-                  ) : null}
+                  <View style={styles.topMetaRow}>
+                    <View style={styles.chipRow}>
+                      <Chip label={item.categoryLabel} tone="peach" dotColor={categoryColor} />
+                      {isRunning ? <Chip label="In progress" tone="sky" /> : null}
+                      {priorityBadge ? <Chip label={priorityBadge.label} /> : null}
+                    </View>
+                    <Text style={[styles.timeRange, TABULAR_NUMS_STYLE, { color: theme.secondaryText }]}>
+                      {timeLabel}
+                    </Text>
+                  </View>
 
-                  <TouchableOpacity
-                    style={styles.itemBody}
-                    onPress={() => {
-                      if (taskObj) onEditTask?.(taskObj);
-                    }}
-                    disabled={!taskObj}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Edit ${item.title}, ${formatTimeRange(
-                      item.startTime,
-                      item.endTime,
-                      use24Hour
-                    )}`}
-                  >
-                    <View style={styles.topMetaRow}>
+                  <View style={styles.taskBodyRow}>
+                    <TouchableOpacity
+                      style={styles.itemBody}
+                      onPress={() => {
+                        if (taskObj) onEditTask?.(taskObj);
+                      }}
+                      disabled={!taskObj}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Edit ${item.title}, ${timeLabel}`}
+                    >
                       <Text
                         style={[
-                          styles.timeRange,
-                          TABULAR_NUMS_STYLE,
-                          { color: theme.secondaryText },
+                          styles.itemTitle,
+                          { color: theme.text },
+                          taskObj?.isCompleted && styles.itemTitleDone,
                         ]}
                       >
-                        {formatTimeRange(item.startTime, item.endTime, use24Hour)}
-                      </Text>
-                      {isRunning ? (
-                        <View
-                          style={[
-                            styles.classTag,
-                            {
-                              backgroundColor: theme.tints.oliveTint.bg,
-                              borderColor: theme.primaryOlive,
-                            },
-                          ]}
-                        >
-                          <Text style={[styles.classTagText, { color: theme.tints.oliveTint.text }]}>
-                            In progress
-                          </Text>
-                        </View>
-                      ) : null}
-                      {priorityBadge ? (
-                        <View
-                          style={[
-                            styles.priorityTag,
-                            { borderColor: theme.border, backgroundColor: theme.secondarySurface },
-                          ]}
-                        >
-                          <Text style={[styles.priorityTagText, { color: theme.text }]}>
-                            {priorityBadge.label}
-                          </Text>
-                        </View>
-                      ) : null}
-                    </View>
-
-                    <Text style={[styles.itemTitle, { color: theme.text }]}>
-                      {item.title}
-                    </Text>
-
-                    <View style={styles.subMetaRow}>
-                      <View style={[styles.catDot, { backgroundColor: accentColor }]} />
-                      <Text style={[styles.itemDetail, { color: theme.secondaryText }]}>
-                        {item.categoryLabel}
+                        {item.title}
                       </Text>
                       {repeatLabel ? (
-                        <Text style={[styles.itemDetail, { color: theme.secondaryText }]}>
-                          · {repeatLabel}
-                        </Text>
+                        <Text style={[styles.itemDetail, { color: theme.secondaryText }]}>{repeatLabel}</Text>
                       ) : null}
-                    </View>
-                  </TouchableOpacity>
+                    </TouchableOpacity>
+
+                    {taskObj ? (
+                      <TouchableOpacity
+                        onPress={() => void toggleTaskCompletion(taskObj.id)}
+                        accessibilityRole="checkbox"
+                        accessibilityState={{ checked: taskObj.isCompleted }}
+                        accessibilityLabel={`Mark ${item.title} done`}
+                        style={[
+                          styles.checkSquare,
+                          taskObj.isCompleted
+                            ? { backgroundColor: theme.accent, borderColor: theme.accent }
+                            : { backgroundColor: theme.secondarySurface, borderColor: theme.border },
+                        ]}
+                      >
+                        <Check
+                          size={20}
+                          color={taskObj.isCompleted ? theme.onAccent : theme.secondaryText}
+                          strokeWidth={2.6}
+                        />
+                      </TouchableOpacity>
+                    ) : null}
+                  </View>
                 </View>
               );
             })}
@@ -490,20 +394,22 @@ export const WeekScreen: React.FC<WeekScreenProps> = ({ onEditTask, onAddTask })
         )}
       </ScrollView>
 
-      <TimetableImportModal
-        visible={showTimetableModal}
-        onClose={() => setShowTimetableModal(false)}
-      />
+      <TimetableImportModal visible={showTimetableModal} onClose={() => setShowTimetableModal(false)} />
     </SafeAreaView>
   );
 };
+
+const DAY_RING = 52;
+const RING_STROKE = 3;
+const RING_R = DAY_RING / 2 - RING_STROKE / 2 - 1;
+const RING_CIRC = 2 * Math.PI * RING_R;
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
   },
   scrollContent: {
-    paddingHorizontal: 18,
+    paddingHorizontal: 20,
     paddingTop: 14,
   },
   header: {
@@ -512,242 +418,163 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     flexWrap: 'wrap',
     gap: 12,
-    marginBottom: 16,
+    marginBottom: 18,
   },
   headerTextWrap: {
     flex: 1,
     minWidth: 160,
   },
   headerTitle: {
+    fontFamily: FONTS.urbanistLight,
+    fontSize: 32,
+    letterSpacing: -0.5,
+  },
+  headerTitleBold: {
     fontFamily: FONTS.urbanistBold,
-    fontSize: 28,
   },
   headerSubtitle: {
     fontFamily: FONTS.urbanistMedium,
-    fontSize: 13,
+    fontSize: 14,
     marginTop: 2,
   },
-  importBtn: {
-    minHeight: 48,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: 14,
-    borderWidth: 1,
-  },
-  importBtnText: {
-    fontFamily: FONTS.urbanistSemiBold,
-    fontSize: 13,
-  },
   errorBanner: {
+    borderRadius: 18,
     borderWidth: 1,
-    borderRadius: 14,
     padding: 12,
-    marginBottom: 14,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
     gap: 10,
+    marginBottom: 14,
   },
   errorText: {
     flex: 1,
     fontFamily: FONTS.urbanistMedium,
-    fontSize: 13,
-  },
-  retryBtn: {
-    minHeight: 48,
-    paddingHorizontal: 12,
-    borderRadius: 10,
-    borderWidth: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  retryText: {
-    fontFamily: FONTS.urbanistSemiBold,
-    fontSize: 13,
+    fontSize: 13.5,
   },
   dayStrip: {
-    flexDirection: 'row',
-    gap: 8,
-    paddingVertical: 4,
-    marginBottom: 16,
+    gap: 6,
+    paddingBottom: 6,
   },
-  dayPill: {
-    minWidth: 64,
-    minHeight: 62,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    borderRadius: 16,
-    borderWidth: 1,
+  dayCol: {
+    width: 58,
     alignItems: 'center',
-    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 2,
   },
   dayShort: {
-    fontFamily: FONTS.urbanistSemiBold,
-    fontSize: 12,
+    fontSize: 12.5,
+  },
+  dayRingWrap: {
+    width: DAY_RING,
+    height: DAY_RING,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   dayNumber: {
     fontFamily: FONTS.urbanistBold,
     fontSize: 18,
-    marginTop: 2,
-  },
-  dotSlot: {
-    height: 8,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginTop: 2,
-  },
-  dayDot: {
-    width: 5,
-    height: 5,
-    borderRadius: 3,
   },
   daySummaryRow: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'baseline',
     justifyContent: 'space-between',
     flexWrap: 'wrap',
     gap: 8,
+    marginTop: 18,
     marginBottom: 12,
   },
   selectedDayTitle: {
     fontFamily: FONTS.urbanistBold,
-    fontSize: 18,
-  },
-  countGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    fontSize: 21,
+    letterSpacing: -0.2,
   },
   plannedCountText: {
     fontFamily: FONTS.urbanistMedium,
-    fontSize: 13,
+    fontSize: 13.5,
   },
   loadingState: {
-    paddingVertical: 40,
     alignItems: 'center',
     gap: 10,
+    paddingVertical: 32,
   },
   loadingText: {
     fontFamily: FONTS.urbanistMedium,
     fontSize: 14,
   },
   emptyCard: {
+    borderRadius: 26,
     borderWidth: 1,
-    borderRadius: 18,
-    padding: 24,
+    padding: 22,
     alignItems: 'center',
     gap: 8,
-    marginTop: 4,
   },
   emptyTitle: {
     fontFamily: FONTS.urbanistBold,
-    fontSize: 16,
+    fontSize: 17,
     textAlign: 'center',
-    marginTop: 4,
   },
   emptySubtitle: {
     fontFamily: FONTS.urbanistMedium,
-    fontSize: 13,
-    textAlign: 'center',
-    lineHeight: 19,
-  },
-  emptyBtn: {
-    minHeight: 48,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 18,
-    paddingVertical: 12,
-    borderRadius: 14,
-    marginTop: 8,
-  },
-  emptyBtnText: {
-    fontFamily: FONTS.urbanistBold,
     fontSize: 14,
-    color: '#111214',
+    textAlign: 'center',
+    lineHeight: 20,
+    marginBottom: 6,
   },
   list: {
     gap: 10,
   },
   itemCard: {
-    minHeight: 64,
-    borderRadius: 16,
+    borderRadius: 26,
     borderWidth: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 12,
-    paddingHorizontal: 14,
-    gap: 6,
-  },
-  checkTouchArea: {
-    width: 48,
-    height: 48,
-    marginLeft: -10,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  checkCircle: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    borderWidth: 1.8,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  itemBody: {
-    flex: 1,
-    gap: 4,
+    padding: 16,
+    gap: 10,
   },
   topMetaRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    flexWrap: 'wrap',
+    justifyContent: 'space-between',
     gap: 8,
+  },
+  chipRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    flexShrink: 1,
   },
   timeRange: {
     fontFamily: FONTS.urbanistSemiBold,
-    fontSize: 12,
+    fontSize: 13,
   },
-  classTag: {
-    borderRadius: 8,
-    borderWidth: 1,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
+  taskBodyRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: 12,
   },
-  classTagText: {
-    fontFamily: FONTS.urbanistSemiBold,
-    fontSize: 11,
-  },
-  priorityTag: {
-    borderRadius: 8,
-    borderWidth: 1,
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-  },
-  priorityTagText: {
-    fontFamily: FONTS.urbanistSemiBold,
-    fontSize: 11,
+  itemBody: {
+    flex: 1,
+    minHeight: 48,
+    justifyContent: 'center',
+    gap: 4,
   },
   itemTitle: {
     fontFamily: FONTS.urbanistBold,
-    fontSize: 16,
+    fontSize: 17,
+    lineHeight: 22,
   },
-  subMetaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: 6,
-  },
-  catDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 4,
+  itemTitleDone: {
+    textDecorationLine: 'line-through',
+    opacity: 0.6,
   },
   itemDetail: {
     fontFamily: FONTS.urbanistMedium,
-    fontSize: 12,
+    fontSize: 13,
+  },
+  checkSquare: {
+    width: 52,
+    height: 52,
+    borderRadius: 18,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

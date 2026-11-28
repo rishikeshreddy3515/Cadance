@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { StyleSheet, View, ActivityIndicator, BackHandler, AppState } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
+import { BlurTargetView } from 'expo-blur';
 import * as WebBrowser from 'expo-web-browser';
 import * as Notifications from 'expo-notifications';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -30,7 +31,7 @@ import { deviceCalendarService } from './src/services/deviceCalendar';
 import { useTheme } from './src/theme/useTheme';
 import { STORAGE_KEYS, storage } from './src/utils/storage';
 import { getDeviceTimezone } from './src/utils/timezone';
-import { NavTab } from './src/navigation/CadenceTabBar';
+import { CadenceTabBar, NavTab } from './src/navigation/CadenceTabBar';
 import { ErrorBoundary } from './src/components/common/ErrorBoundary';
 import { SafeAreaProvider } from './src/components/common/SafeArea';
 import { supabase, getAuthenticatedSupabaseUser } from './src/api/supabaseClient';
@@ -92,6 +93,7 @@ export default function App() {
   const [showAiModal, setShowAiModal] = useState(false);
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [showTodayNotificationModal, setShowTodayNotificationModal] = useState(false);
+  const tabContentRef = useRef<React.ComponentRef<typeof View>>(null);
 
   // Android hardware Back button dismissal across overlay stack
   useEffect(() => {
@@ -356,7 +358,7 @@ export default function App() {
   if ((!fontsLoaded && !fontError) || hasCompletedOnboarding === null) {
     return (
       <View style={[styles.loadingContainer, { backgroundColor: theme.background }]}>
-        <ActivityIndicator size="large" color={theme.primaryOlive} />
+        <ActivityIndicator size="large" color={theme.accent} />
         <StatusBar style={isDark ? 'light' : 'dark'} />
       </View>
     );
@@ -395,6 +397,7 @@ export default function App() {
             </View>
           ) : (
             <View style={styles.appContainer}>
+              <BlurTargetView ref={tabContentRef} style={styles.appContainer}>
               {currentTab === 'Today' && (
                 <TodayScreen
                   onNavigateTab={handleTabChange}
@@ -434,6 +437,15 @@ export default function App() {
                   onResetOnboarding={handleResetOnboarding}
                 />
               )}
+              </BlurTargetView>
+
+              <CadenceTabBar
+                activeTab={currentTab}
+                onSelectTab={handleTabChange}
+                onPressAdd={openNewTask}
+                onLongPressAi={() => setShowAiModal(true)}
+                blurTarget={tabContentRef}
+              />
 
               <NotificationSettingsModal
                 visible={showTodayNotificationModal}

@@ -205,7 +205,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                   onPress={onOpenAuth}
                   activeOpacity={0.8}
                 >
-                  <Text style={[styles.signInPillText, { color: theme.primaryOlive, fontFamily: FONTS.urbanistBold }]}>
+                  <Text style={[styles.signInPillText, { color: theme.accent, fontFamily: FONTS.urbanistBold }]}>
                     Sign in
                   </Text>
                 </TouchableOpacity>
@@ -223,7 +223,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
           {/* Question 1 */}
           <View style={[styles.card, { backgroundColor: theme.primarySurface, borderColor: theme.border }]}>
             <View style={styles.questionHeader}>
-              <Text style={[styles.questionNumber, { color: theme.primaryOlive, fontFamily: FONTS.urbanistBold }]}>
+              <Text style={[styles.questionNumber, { color: theme.accent, fontFamily: FONTS.urbanistBold }]}>
                 STEP 1 OF 3
               </Text>
               <Text style={[styles.questionTitle, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
@@ -247,7 +247,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
           {/* Question 2 */}
           <View style={[styles.card, { backgroundColor: theme.primarySurface, borderColor: theme.border }]}>
             <View style={styles.questionHeader}>
-              <Text style={[styles.questionNumber, { color: theme.primaryOlive, fontFamily: FONTS.urbanistBold }]}>
+              <Text style={[styles.questionNumber, { color: theme.accent, fontFamily: FONTS.urbanistBold }]}>
                 QUESTION 2 OF 3
               </Text>
               <Text style={[styles.questionTitle, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
@@ -277,7 +277,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
           {/* Question 3 */}
           <View style={[styles.card, { backgroundColor: theme.primarySurface, borderColor: theme.border }]}>
             <View style={styles.questionHeader}>
-              <Text style={[styles.questionNumber, { color: theme.primaryOlive, fontFamily: FONTS.urbanistBold }]}>
+              <Text style={[styles.questionNumber, { color: theme.accent, fontFamily: FONTS.urbanistBold }]}>
                 STEP 3 OF 3
               </Text>
               <Text style={[styles.questionTitle, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
@@ -323,7 +323,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                           : isDark
                           ? 'rgba(255, 255, 255, 0.04)'
                           : '#EDE9DF',
-                        borderColor: isSelected ? theme.primaryOlive : theme.border,
+                        borderColor: isSelected ? theme.accent : theme.border,
                       },
                     ]}
                     onPress={() => setChronotypePref(item.key)}
@@ -345,10 +345,10 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
           </View>
 
           {/* Preview */}
-          <View style={[styles.previewCard, { backgroundColor: theme.primarySurface, borderColor: theme.primaryOlive }]}>
+          <View style={[styles.previewCard, { backgroundColor: theme.primarySurface, borderColor: theme.accent }]}>
             <View style={styles.previewHeaderRow}>
               <View>
-                <Text style={[styles.previewBadgeText, { color: theme.primaryOlive, fontFamily: FONTS.urbanistBold }]}>
+                <Text style={[styles.previewBadgeText, { color: theme.accent, fontFamily: FONTS.urbanistBold }]}>
                   Your daily energy
                 </Text>
                 <Text style={[styles.previewTitle, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
@@ -360,7 +360,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
             <View style={styles.intervalsGrid}>
               <View style={[styles.intervalRow, { borderBottomColor: theme.border }]}>
                 <View style={styles.intervalLeft}>
-                  <View style={[styles.indicatorDot, { backgroundColor: theme.primaryOlive }]} />
+                  <View style={[styles.indicatorDot, { backgroundColor: theme.accent }]} />
                   <Text style={[styles.intervalLabel, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
                     Best focus time
                   </Text>
@@ -446,15 +446,15 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
           <TouchableOpacity
             accessibilityRole="button"
             accessibilityLabel="Build my schedule"
-            style={[styles.primaryButton, { backgroundColor: theme.primaryOlive }]}
+            style={[styles.primaryButton, { backgroundColor: theme.accent }]}
             onPress={handleFinishOnboarding}
             disabled={isSubmitting}
             activeOpacity={0.88}
           >
             {isSubmitting ? (
-              <ActivityIndicator color={theme.onPrimaryOlive} />
+              <ActivityIndicator color={theme.onAccent} />
             ) : (
-              <Text style={[styles.primaryButtonText, { color: theme.onPrimaryOlive, fontFamily: FONTS.urbanistBold }]}>
+              <Text style={[styles.primaryButtonText, { color: theme.onAccent, fontFamily: FONTS.urbanistBold }]}>
                 Build my schedule
               </Text>
             )}

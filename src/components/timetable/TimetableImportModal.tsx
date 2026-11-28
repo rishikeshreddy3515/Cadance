@@ -302,7 +302,7 @@ export const TimetableImportModal: React.FC<TimetableImportModalProps> = ({
                 styles.banner,
                 {
                   backgroundColor: theme.primarySurface,
-                  borderColor: statusBlocked ? '#EF4444' : theme.primaryOlive,
+                  borderColor: statusBlocked ? '#EF4444' : theme.accent,
                 },
               ]}
             >
@@ -311,7 +311,7 @@ export const TimetableImportModal: React.FC<TimetableImportModalProps> = ({
               </Text>
               {statusBlocked && (
                 <TouchableOpacity
-                  style={[styles.settingsBtn, { backgroundColor: theme.primaryOlive }]}
+                  style={[styles.settingsBtn, { backgroundColor: theme.accent }]}
                   onPress={timetableImportService.openAppSettings}
                 >
                   <Text style={[styles.settingsBtnText, { color: theme.background }]}>Open Settings</Text>
@@ -379,7 +379,7 @@ export const TimetableImportModal: React.FC<TimetableImportModalProps> = ({
 
               {isParsing && (
                 <View style={styles.loadingRow}>
-                  <ActivityIndicator color={theme.primaryOlive} />
+                  <ActivityIndicator color={theme.accent} />
                   <Text style={[styles.loadingText, { color: theme.secondaryText }]}>
                     Parsing timetable...
                   </Text>
@@ -401,7 +401,7 @@ export const TimetableImportModal: React.FC<TimetableImportModalProps> = ({
                   Review Classes ({drafts.length}) {usedAi === false ? '· Offline' : ''}
                 </Text>
                 <TouchableOpacity onPress={addEmptyDraft}>
-                  <Text style={[styles.addRowLink, { color: theme.primaryOlive, fontFamily: FONTS.urbanistSemiBold }]}>
+                  <Text style={[styles.addRowLink, { color: theme.accent, fontFamily: FONTS.urbanistSemiBold }]}>
                     + Add Class
                   </Text>
                 </TouchableOpacity>
@@ -490,7 +490,7 @@ export const TimetableImportModal: React.FC<TimetableImportModalProps> = ({
                                 style={[
                                   styles.dayChip,
                                   {
-                                    backgroundColor: selected ? theme.primaryOlive : theme.secondarySurface,
+                                    backgroundColor: selected ? theme.accent : theme.secondarySurface,
                                     borderColor: theme.border,
                                   },
                                 ]}
@@ -555,7 +555,7 @@ export const TimetableImportModal: React.FC<TimetableImportModalProps> = ({
 
                   <TouchableOpacity
                     disabled={isSaving}
-                    style={[styles.savePrimaryBtn, { backgroundColor: theme.primaryOlive }]}
+                    style={[styles.savePrimaryBtn, { backgroundColor: theme.accent }]}
                     onPress={handleConfirmSave}
                   >
                     {isSaving ? (
@@ -644,7 +644,7 @@ export const TimetableImportModal: React.FC<TimetableImportModalProps> = ({
                               />
                               <View style={[styles.savedActionsRow, { marginTop: 10 }]}>
                                 <TouchableOpacity
-                                  style={[styles.miniPillBtn, { backgroundColor: theme.primaryOlive }]}
+                                  style={[styles.miniPillBtn, { backgroundColor: theme.accent }]}
                                   onPress={() => { void commitEditSaved(cls); }}
                                 >
                                   <Text style={{ color: theme.background, fontWeight: '600', fontSize: 12 }}>Save</Text>

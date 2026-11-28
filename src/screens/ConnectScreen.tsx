@@ -343,7 +343,7 @@ export const ConnectScreen: React.FC<ConnectScreenProps> = ({ onComplete }) => {
                       styles.switchPill,
                       {
                         backgroundColor: item.enabled
-                          ? theme.primaryOlive
+                          ? theme.accent
                           : isDark
                             ? '#2F2F33'
                             : '#DDD8CE',
@@ -373,14 +373,14 @@ export const ConnectScreen: React.FC<ConnectScreenProps> = ({ onComplete }) => {
               style={[
                 styles.card,
                 styles.cardPadded,
-                { backgroundColor: theme.tints.oliveTint.bg, borderColor: theme.primaryOlive, marginTop: 12 },
+                { backgroundColor: theme.tints.accentTint.bg, borderColor: theme.accent, marginTop: 12 },
               ]}
               onPress={() => {
                 void healthConnectService.openInstallOrUpdatePlayStore();
               }}
               activeOpacity={0.85}
             >
-              <Text style={[styles.cardTitle, { color: theme.tints.oliveTint.text, fontFamily: FONTS.urbanistSemiBold }]}>
+              <Text style={[styles.cardTitle, { color: theme.tints.accentTint.text, fontFamily: FONTS.urbanistSemiBold }]}>
                 {hcStatus.state === 'missing_app' ? 'Install Health Connect' : 'Update Health Connect'}
               </Text>
               <Text style={[styles.cardDescription, { color: theme.text, marginTop: 4 }]}>
@@ -472,7 +472,7 @@ export const ConnectScreen: React.FC<ConnectScreenProps> = ({ onComplete }) => {
                   styles.switchPill,
                   {
                     backgroundColor: writeTasksToCal
-                      ? theme.primaryOlive
+                      ? theme.accent
                       : isDark
                         ? '#2F2F33'
                         : '#DDD8CE',
@@ -503,7 +503,7 @@ export const ConnectScreen: React.FC<ConnectScreenProps> = ({ onComplete }) => {
                         marginBottom: 6,
                         backgroundColor: isChosen ? theme.secondarySurface : 'transparent',
                         borderWidth: 1,
-                        borderColor: isChosen ? theme.primaryOlive : theme.border,
+                        borderColor: isChosen ? theme.accent : theme.border,
                       }}
                     >
                       <Text style={{ color: theme.text, fontSize: 13, fontFamily: FONTS.urbanistSemiBold }}>
@@ -529,15 +529,15 @@ export const ConnectScreen: React.FC<ConnectScreenProps> = ({ onComplete }) => {
           ]}
         >
           <TouchableOpacity
-            style={[styles.primaryButton, { backgroundColor: theme.primaryOlive }]}
+            style={[styles.primaryButton, { backgroundColor: theme.accent }]}
             onPress={handleSaveAndSync}
             disabled={isSyncing}
             activeOpacity={0.88}
           >
             {isSyncing ? (
-              <ActivityIndicator size="small" color={theme.onPrimaryOlive} />
+              <ActivityIndicator size="small" color={theme.onAccent} />
             ) : (
-              <Text style={[styles.primaryButtonText, { color: theme.onPrimaryOlive, fontFamily: FONTS.urbanistBold }]}>
+              <Text style={[styles.primaryButtonText, { color: theme.onAccent, fontFamily: FONTS.urbanistBold }]}>
                 Save & Sync Sources
               </Text>
             )}

@@ -118,11 +118,11 @@ const EnergyWhySheetBody: React.FC<Omit<EnergyWhySheetProps, 'visible'>> = ({
         <TouchableOpacity
           accessibilityRole="button"
           accessibilityLabel="Got it"
-          style={[styles.gotItBtn, { backgroundColor: theme.primaryOlive }]}
+          style={[styles.gotItBtn, { backgroundColor: theme.accent }]}
           onPress={onClose}
           activeOpacity={0.85}
         >
-          <Text style={[styles.gotItText, { color: theme.onPrimaryOlive, fontFamily: FONTS.urbanistBold }]}>
+          <Text style={[styles.gotItText, { color: theme.onAccent, fontFamily: FONTS.urbanistBold }]}>
             Got it
           </Text>
         </TouchableOpacity>

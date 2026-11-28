@@ -128,7 +128,7 @@ export const NotificationSettingsModal: React.FC<NotificationSettingsModalProps>
                 Cadence sends reminders locally on your device without needing an internet connection or push server.
               </Text>
               <TouchableOpacity
-                style={[styles.primaryBtn, { backgroundColor: theme.primaryOlive }]}
+                style={[styles.primaryBtn, { backgroundColor: theme.accent }]}
                 onPress={() => {
                   if (permissionStatus === 'blocked') {
                     notificationScheduler.openAppSettings();
@@ -145,7 +145,7 @@ export const NotificationSettingsModal: React.FC<NotificationSettingsModalProps>
           )}
 
           {feedback && (
-            <View style={[styles.card, { backgroundColor: theme.secondarySurface, borderColor: theme.primaryOlive }]}>
+            <View style={[styles.card, { backgroundColor: theme.secondarySurface, borderColor: theme.accent }]}>
               <Text style={{ color: theme.text, fontSize: 13 }}>{feedback}</Text>
             </View>
           )}
@@ -164,7 +164,7 @@ export const NotificationSettingsModal: React.FC<NotificationSettingsModalProps>
                 onValueChange={(v) => {
                   void updateSettings({ enabled: v });
                 }}
-                trackColor={{ false: theme.border, true: theme.primaryOlive }}
+                trackColor={{ false: theme.border, true: theme.accent }}
               />
             </View>
           </View>
@@ -186,7 +186,7 @@ export const NotificationSettingsModal: React.FC<NotificationSettingsModalProps>
                 onValueChange={(v) => {
                   void updateSettings({ taskStartEnabled: v });
                 }}
-                trackColor={{ false: theme.border, true: theme.primaryOlive }}
+                trackColor={{ false: theme.border, true: theme.accent }}
               />
             </View>
 
@@ -202,7 +202,7 @@ export const NotificationSettingsModal: React.FC<NotificationSettingsModalProps>
                         style={[
                           styles.chip,
                           {
-                            backgroundColor: active ? theme.primaryOlive : theme.secondarySurface,
+                            backgroundColor: active ? theme.accent : theme.secondarySurface,
                             borderColor: theme.border,
                           },
                         ]}
@@ -241,7 +241,7 @@ export const NotificationSettingsModal: React.FC<NotificationSettingsModalProps>
                 onValueChange={(v) => {
                   void updateSettings({ energyPeakEnabled: v });
                 }}
-                trackColor={{ false: theme.border, true: theme.primaryOlive }}
+                trackColor={{ false: theme.border, true: theme.accent }}
               />
             </View>
 
@@ -260,7 +260,7 @@ export const NotificationSettingsModal: React.FC<NotificationSettingsModalProps>
                 onValueChange={(v) => {
                   void updateSettings({ dailyPlanEnabled: v });
                 }}
-                trackColor={{ false: theme.border, true: theme.primaryOlive }}
+                trackColor={{ false: theme.border, true: theme.accent }}
               />
             </View>
 
@@ -279,7 +279,7 @@ export const NotificationSettingsModal: React.FC<NotificationSettingsModalProps>
                 onValueChange={(v) => {
                   void updateSettings({ overdueEnabled: v });
                 }}
-                trackColor={{ false: theme.border, true: theme.primaryOlive }}
+                trackColor={{ false: theme.border, true: theme.accent }}
               />
             </View>
           </View>
@@ -299,7 +299,7 @@ export const NotificationSettingsModal: React.FC<NotificationSettingsModalProps>
                 onValueChange={(v) => {
                   void updateSettings({ quietHoursEnabled: v });
                 }}
-                trackColor={{ false: theme.border, true: theme.primaryOlive }}
+                trackColor={{ false: theme.border, true: theme.accent }}
               />
             </View>
 

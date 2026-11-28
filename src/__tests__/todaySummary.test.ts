@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildTodayAgenda,
+  buildTodayHeadline,
   formatTimeUntilStart,
   getPlainEnergyWhySentence,
   getTimeGreeting,
@@ -89,4 +90,19 @@ test('Phase 3: Today agenda picks first task as Up next and sorts Later today cl
   assert.equal(agenda.laterToday.length, 2);
   assert.equal(agenda.laterToday[0].title, 'Linear Algebra');
   assert.equal(agenda.laterToday[1].title, 'Deep design doc');
+});
+
+test('Today headline states remaining tasks and the next energy fact in bold', () => {
+  const text = (segs: { text: string }[]) => segs.map((s) => s.text).join('');
+  const bold = (segs: { text: string; bold?: boolean }[]) => segs.filter((s) => s.bold).map((s) => s.text);
+
+  const peak = buildTodayHeadline({ remainingTaskCount: 3, hour: 11, routine: ROUTINE, use24Hour: true });
+  assert.equal(text(peak), 'You have 3 tasks left, and this is your best focus until 13:30.');
+  assert.deepEqual(bold(peak), ['3 tasks', 'best focus', '13:30']);
+
+  const warmup = buildTodayHeadline({ remainingTaskCount: 1, hour: 8.5, routine: ROUTINE, use24Hour: true });
+  assert.equal(text(warmup), 'You have 1 task left. Best focus at 10:30.');
+
+  const slump = buildTodayHeadline({ remainingTaskCount: 0, hour: 15, routine: ROUTINE, use24Hour: true });
+  assert.equal(text(slump), 'Nothing left on today. Energy dips until 16:30.');
 });

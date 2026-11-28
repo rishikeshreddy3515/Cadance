@@ -12,6 +12,7 @@ import {
 } from '@shopify/react-native-skia';
 import { useTheme } from '../../theme/useTheme';
 import { FONTS } from '../../theme/typography';
+import { withAlpha } from '../../theme/tokens';
 import { RoutineModel, BoostOption, DailyBiometrics } from '../../types/energy';
 import {
   energy,
@@ -186,18 +187,12 @@ export const CircadianWave: React.FC<CircadianWaveProps> = ({
         id: s,
         p1: vec(x, axisY),
         p2: vec(x, axisY + tickH),
-        color: isMajor
-          ? isDark
-            ? 'rgba(255, 255, 255, 0.7)'
-            : 'rgba(0, 0, 0, 0.6)'
-          : isDark
-          ? 'rgba(255, 255, 255, 0.22)'
-          : 'rgba(0, 0, 0, 0.15)',
+        color: withAlpha(theme.text, isMajor ? 0.6 : 0.18),
         strokeWidth: isMajor ? 1.5 : 1.0,
       });
     }
     return list;
-  }, [usableW, pad, totalHours, startHour, isDark, axisY]);
+  }, [usableW, pad, totalHours, startHour, theme.text, axisY]);
 
   return (
     <View style={[styles.container, { height }]} onLayout={onLayout}>
@@ -208,7 +203,7 @@ export const CircadianWave: React.FC<CircadianWaveProps> = ({
           y={18}
           width={peakWidth}
           height={axisY - 18}
-          color={isDark ? 'rgba(42, 212, 240, 0.14)' : 'rgba(54, 126, 135, 0.14)'}
+          color={withAlpha(theme.accent, isDark ? 0.12 : 0.1)}
         />
 
         {/* Shaded Column 2: Slump window */}
@@ -217,7 +212,7 @@ export const CircadianWave: React.FC<CircadianWaveProps> = ({
           y={18}
           width={slumpWidth}
           height={axisY - 18}
-          color={isDark ? 'rgba(255, 197, 49, 0.12)' : 'rgba(200, 138, 43, 0.12)'}
+          color={withAlpha(theme.indicators.slump, isDark ? 0.1 : 0.12)}
         />
 
         {/* Wave Underfill Gradient */}
@@ -225,27 +220,24 @@ export const CircadianWave: React.FC<CircadianWaveProps> = ({
           <LinearGradient
             start={vec(0, 26)}
             end={vec(0, axisY)}
-            colors={[
-              isDark ? 'rgba(42, 212, 240, 0.24)' : 'rgba(54, 126, 135, 0.18)',
-              'transparent',
-            ]}
+            colors={[withAlpha(theme.accentGradient[1], isDark ? 0.3 : 0.2), withAlpha(theme.background, 0)]}
           />
         </Path>
 
-        {/* Main Circadian Wave Curve */}
-        <Path
-          path={wavePath}
-          color={theme.indicators.peak}
-          style="stroke"
-          strokeWidth={2.8}
-          strokeCap="round"
-        />
+        {/* Main curve: high energy reads ember, low energy reads rest-blue. */}
+        <Path path={wavePath} style="stroke" strokeWidth={3} strokeCap="round">
+          <LinearGradient
+            start={vec(0, 26)}
+            end={vec(0, axisY - 12)}
+            colors={[theme.accentGradient[1], theme.accent, theme.phaseGradients.rest[0]]}
+          />
+        </Path>
 
         {/* Axis Baseline */}
         <Line
           p1={vec(pad, axisY)}
           p2={vec(width - pad, axisY)}
-          color={isDark ? 'rgba(255, 255, 255, 0.18)' : 'rgba(0, 0, 0, 0.12)'}
+          color={withAlpha(theme.text, isDark ? 0.16 : 0.12)}
           strokeWidth={1}
         />
 
@@ -264,7 +256,7 @@ export const CircadianWave: React.FC<CircadianWaveProps> = ({
         <Line
           p1={vec(nowPoint.x, 16)}
           p2={vec(nowPoint.x, axisY)}
-          color={theme.primaryOlive}
+          color={theme.accent}
           strokeWidth={1.8}
         />
 
@@ -273,19 +265,19 @@ export const CircadianWave: React.FC<CircadianWaveProps> = ({
           cx={nowPoint.x}
           cy={nowPoint.y}
           r={11}
-          color="rgba(197, 240, 102, 0.22)"
+          color={withAlpha(theme.accent, 0.25)}
         />
         <Circle
           cx={nowPoint.x}
           cy={nowPoint.y}
           r={6.5}
-          color="#C5F066"
+          color={theme.accent}
         />
         <Circle
           cx={nowPoint.x}
           cy={nowPoint.y}
           r={3.2}
-          color={isDark ? '#161C14' : '#FCFBF7'}
+          color={theme.background}
         />
       </Canvas>
 
@@ -295,11 +287,11 @@ export const CircadianWave: React.FC<CircadianWaveProps> = ({
           styles.nowBadge,
           {
             left: Math.max(pad, Math.min(width - pad - 86, nowPoint.x - 43)),
-            backgroundColor: '#C5F066',
+            backgroundColor: theme.accent,
           },
         ]}
       >
-        <Text style={[styles.nowText, { fontFamily: FONTS.urbanistBold }]}>
+        <Text style={[styles.nowText, { color: theme.onAccent, fontFamily: FONTS.urbanistBold }]}>
           Now · {displayTime}
         </Text>
       </View>
@@ -331,16 +323,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     zIndex: 999,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.35,
-    shadowRadius: 4,
-    elevation: 10,
   },
   nowText: {
     fontSize: 10.5,
-    fontWeight: '700',
-    color: '#0A0B0D',
   },
   labelsRow: {
     position: 'absolute',

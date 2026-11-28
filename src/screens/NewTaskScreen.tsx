@@ -1,6 +1,5 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import {
-  ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -20,6 +19,10 @@ import { useTheme } from '../theme/useTheme';
 import { FONTS, TABULAR_NUMS_STYLE } from '../theme/typography';
 import { ACTIVITY_COLORS, CadenceActivity } from '../theme/colors';
 import { DotMatrixBackground } from '../components/common/DotMatrixBackground';
+import { PillButton } from '../components/ui/PillButton';
+import { Chip } from '../components/ui/Chip';
+import { GradientFill } from '../components/ui/GradientFill';
+import { withAlpha } from '../theme/tokens';
 import { useTaskStore } from '../store/useTaskStore';
 import { useEnergyStore } from '../store/useEnergyStore';
 import { useCalendarStore } from '../store/useCalendarStore';
@@ -354,6 +357,19 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
     );
   };
 
+  // Two weeks of tall date pills for quick picking; DateField below covers anything further out.
+  const datePills = useMemo(
+    () =>
+      Array.from({ length: 14 }, (_, i) => {
+        const dateStr = shiftDateString(todayStr, i);
+        const weekday = new Intl.DateTimeFormat(undefined, { weekday: 'short', timeZone: 'UTC' }).format(
+          new Date(`${dateStr}T12:00:00Z`)
+        );
+        return { dateStr, weekday: i === 0 ? 'Today' : weekday, day: String(Number(dateStr.slice(8))) };
+      }),
+    [todayStr]
+  );
+
   const moreSummary = useMemo(() => {
     const parts: string[] = [];
     const catSpec = ACTIVITY_OPTIONS.find((a) => a.key === selectedActivity);
@@ -365,14 +381,14 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
   }, [selectedActivity, priority, requiredEnergy, repeatRule]);
 
   return (
-    <View style={[styles.container, { backgroundColor: isDark ? '#111510' : theme.background }]}>
+    <View style={[styles.container, { backgroundColor: theme.background }]}>
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
       <DotMatrixBackground />
 
       <SafeAreaView style={styles.safeArea}>
         <View style={styles.topNavRow}>
-          <Text style={[styles.navTitle, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
-            {editingTask ? 'Edit task' : 'New task'}
+          <Text accessibilityRole="header" style={[styles.navTitle, { color: theme.text, fontFamily: FONTS.urbanistLight }]}>
+            {editingTask ? 'Edit' : 'New'} <Text style={{ fontFamily: FONTS.urbanistBold }}>task</Text>
           </Text>
 
           <TouchableOpacity
@@ -380,7 +396,7 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
             accessibilityLabel="Close"
             style={[
               styles.circleBtn,
-              { backgroundColor: isDark ? 'rgba(29, 36, 26, 0.9)' : theme.primarySurface, borderColor: theme.border },
+              { backgroundColor: theme.cardGlassBg, borderColor: theme.cardGlassBorder },
             ]}
             onPress={onClose}
             activeOpacity={0.8}
@@ -403,7 +419,10 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
             keyboardShouldPersistTaps="handled"
           >
             {formError ? (
-              <View accessibilityLiveRegion="polite" style={styles.errorBanner}>
+              <View
+                accessibilityLiveRegion="polite"
+                style={[styles.errorBanner, { backgroundColor: withAlpha(theme.error, 0.12), borderColor: theme.error }]}
+              >
                 <Text style={[styles.errorText, { color: theme.error, fontFamily: FONTS.urbanistMedium }]}>
                   {formError}
                 </Text>
@@ -418,8 +437,8 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
                 style={[
                   styles.inputWrapper,
                   {
-                    backgroundColor: theme.primarySurface,
-                    borderColor: theme.border,
+                    backgroundColor: theme.secondarySurface,
+                    borderColor: theme.secondarySurface,
                   },
                 ]}
               >
@@ -442,7 +461,7 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
                 <Text style={[styles.fieldLabel, { color: theme.secondaryText, fontFamily: FONTS.urbanistSemiBold }]}>
                   How long?
                 </Text>
-                <Text style={[styles.durationHighlight, TABULAR_NUMS_STYLE, { color: theme.primaryOlive, fontFamily: FONTS.urbanistBold }]}>
+                <Text style={[styles.durationHighlight, TABULAR_NUMS_STYLE, { color: theme.accent, fontFamily: FONTS.urbanistBold }]}>
                   {durationMinutes} min
                 </Text>
               </View>
@@ -453,15 +472,17 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
             <View
               style={[
                 styles.proposalCard,
-                { backgroundColor: theme.primarySurface, borderColor: theme.primaryOlive },
+                { backgroundColor: theme.primarySurface, borderColor: withAlpha(theme.accent, 0.55) },
               ]}
             >
-              <Text style={[styles.proposalBadge, { color: theme.primaryOlive, fontFamily: FONTS.urbanistBold }]}>
-                {isPickingTime && pickedTime ? 'Picked time' : 'Suggested time'}
-              </Text>
+              <GradientFill stops={theme.accentGradient} opacity={isDark ? 0.14 : 0.1} />
+              <Chip tone="peach" label={isPickingTime && pickedTime ? 'Your pick' : 'Suggested'} />
 
-              <Text style={[styles.proposalHeadline, TABULAR_NUMS_STYLE, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
-                Best time: {dayWord} {formatTimeForDisplay(effectiveTime)}
+              <Text style={[styles.proposalHeadline, TABULAR_NUMS_STYLE, { color: theme.text, fontFamily: FONTS.urbanistLight }]}>
+                {isPickingTime && pickedTime ? 'Planned for' : 'Best time'}{' '}
+                <Text style={{ fontFamily: FONTS.urbanistBold }}>
+                  {dayWord} {formatTimeForDisplay(effectiveTime)}
+                </Text>
               </Text>
 
               <Text style={[styles.proposalReason, { color: theme.secondaryText, fontFamily: FONTS.urbanistRegular }]}>
@@ -477,8 +498,8 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
                   style={[
                     styles.choiceBtn,
                     {
-                      backgroundColor: !isPickingTime ? theme.primaryOlive : theme.secondarySurface,
-                      borderColor: !isPickingTime ? theme.primaryOlive : theme.border,
+                      backgroundColor: !isPickingTime ? theme.accent : theme.secondarySurface,
+                      borderColor: !isPickingTime ? theme.accent : theme.border,
                     },
                   ]}
                   onPress={() => {
@@ -492,7 +513,7 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
                     style={[
                       styles.choiceBtnText,
                       {
-                        color: !isPickingTime ? theme.onPrimaryOlive : theme.text,
+                        color: !isPickingTime ? theme.onAccent : theme.text,
                         fontFamily: !isPickingTime ? FONTS.urbanistBold : FONTS.urbanistSemiBold,
                       },
                     ]}
@@ -507,8 +528,8 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
                   style={[
                     styles.choiceBtn,
                     {
-                      backgroundColor: isPickingTime ? theme.primaryOlive : theme.secondarySurface,
-                      borderColor: isPickingTime ? theme.primaryOlive : theme.border,
+                      backgroundColor: isPickingTime ? theme.accent : theme.secondarySurface,
+                      borderColor: isPickingTime ? theme.accent : theme.border,
                     },
                   ]}
                   onPress={() => {
@@ -524,7 +545,7 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
                     style={[
                       styles.choiceBtnText,
                       {
-                        color: isPickingTime ? theme.onPrimaryOlive : theme.text,
+                        color: isPickingTime ? theme.onAccent : theme.text,
                         fontFamily: isPickingTime ? FONTS.urbanistBold : FONTS.urbanistSemiBold,
                       },
                     ]}
@@ -536,8 +557,51 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
 
               {isPickingTime ? (
                 <View style={styles.pickersWrap}>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.datePillRow}>
+                    {datePills.map((d) => {
+                      const selected = d.dateStr === pickedDate;
+                      return (
+                        <TouchableOpacity
+                          key={d.dateStr}
+                          accessibilityRole="radio"
+                          accessibilityState={{ selected }}
+                          accessibilityLabel={formatDateForDisplay(d.dateStr)}
+                          onPress={() => {
+                            setPickedDate(d.dateStr);
+                            if (!pickedTime) setPickedTime(proposal.slot.suggested_start_time || '09:00');
+                          }}
+                          activeOpacity={0.8}
+                          style={[
+                            styles.datePill,
+                            selected
+                              ? { backgroundColor: theme.accent, borderColor: theme.accent }
+                              : { backgroundColor: theme.secondarySurface, borderColor: theme.border },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.datePillWeekday,
+                              { color: selected ? theme.onAccent : theme.secondaryText, fontFamily: FONTS.urbanistSemiBold },
+                            ]}
+                          >
+                            {d.weekday}
+                          </Text>
+                          <Text
+                            style={[
+                              styles.datePillDay,
+                              TABULAR_NUMS_STYLE,
+                              { color: selected ? theme.onAccent : theme.text, fontFamily: FONTS.urbanistBold },
+                            ]}
+                          >
+                            {d.day}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </ScrollView>
                   <DateField
-                    label="Date"
+                    compact
+                    label="Another date"
                     value={pickedDate}
                     onChange={(d) => {
                       setPickedDate(d);
@@ -554,16 +618,13 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
               ) : null}
 
               {conflictResult.hasConflict && conflictResult.summary ? (
-                <View style={styles.conflictBox}>
-                  <Text
-                    style={[
-                      styles.conflictText,
-                      {
-                        color: isDark ? '#FBBF24' : '#92400E',
-                        fontFamily: FONTS.urbanistSemiBold,
-                      },
-                    ]}
-                  >
+                <View
+                  style={[
+                    styles.conflictBox,
+                    { backgroundColor: withAlpha(theme.indicators.slump, 0.12), borderColor: theme.indicators.slump },
+                  ]}
+                >
+                  <Text style={[styles.conflictText, { color: theme.indicators.slump, fontFamily: FONTS.urbanistSemiBold }]}>
                     {conflictResult.summary}
                   </Text>
                 </View>
@@ -571,57 +632,33 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
             </View>
 
             <View style={styles.primaryActions}>
-              <TouchableOpacity
-                accessibilityRole="button"
+              <PillButton
+                size="lg"
+                label={editingTask ? 'Save' : 'Add task'}
                 accessibilityLabel={editingTask ? 'Save task' : 'Add task'}
-                style={[styles.primaryCtaBtn, { backgroundColor: theme.primaryOlive }]}
+                loading={isSubmitting}
                 onPress={() => void handleSave(true)}
-                disabled={isSubmitting}
-                activeOpacity={0.85}
-              >
-                {isSubmitting ? (
-                  <ActivityIndicator color={theme.onPrimaryOlive} />
-                ) : (
-                  <Text style={[styles.primaryCtaText, { color: theme.onPrimaryOlive, fontFamily: FONTS.urbanistBold }]}>
-                    {editingTask ? 'Save' : 'Add task'}
-                  </Text>
-                )}
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                accessibilityRole="button"
+              />
+              <PillButton
+                variant="outline"
+                label="Save without a time"
                 accessibilityLabel={editingTask ? 'Remove scheduled time and save' : 'Save without a time'}
-                style={[
-                  styles.secondaryCtaBtn,
-                  { backgroundColor: theme.primarySurface, borderColor: theme.border },
-                ]}
-                onPress={() => void handleSave(false)}
                 disabled={isSubmitting}
-                activeOpacity={0.85}
-              >
-                <Text style={[styles.secondaryCtaText, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
-                  {editingTask ? 'Save without a time' : 'Save without a time'}
-                </Text>
-              </TouchableOpacity>
-
+                onPress={() => void handleSave(false)}
+              />
               {editingTask ? (
-                <TouchableOpacity
-                  accessibilityRole="button"
+                <PillButton
+                  variant="danger"
+                  icon={Trash2}
+                  label="Delete"
                   accessibilityLabel="Delete task"
-                  style={[styles.deleteBtn, { borderColor: 'rgba(239, 68, 68, 0.5)' }]}
-                  onPress={() => void handleDelete()}
                   disabled={isSubmitting}
-                  activeOpacity={0.85}
-                >
-                  <Trash2 size={16} color={theme.error} strokeWidth={2.2} />
-                  <Text style={[styles.deleteBtnText, { color: theme.error, fontFamily: FONTS.urbanistSemiBold }]}>
-                    Delete
-                  </Text>
-                </TouchableOpacity>
+                  onPress={() => void handleDelete()}
+                />
               ) : null}
             </View>
 
-            <View style={[styles.moreCard, { backgroundColor: theme.primarySurface, borderColor: theme.border }]}>
+            <View style={[styles.moreCard, { backgroundColor: theme.cardGlassBg, borderColor: theme.cardGlassBorder }]}>
               <TouchableOpacity
                 accessibilityRole="button"
                 accessibilityState={{ expanded: moreExpanded }}
@@ -657,7 +694,7 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
                     <View
                       style={[
                         styles.inputWrapperMulti,
-                        { backgroundColor: theme.secondarySurface, borderColor: theme.border },
+                        { backgroundColor: theme.secondarySurface, borderColor: theme.secondarySurface },
                       ]}
                     >
                       <TextInput
@@ -690,19 +727,19 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
                             style={[
                               styles.optionChip,
                               {
-                                backgroundColor: selected ? theme.primaryOlive : theme.secondarySurface,
-                                borderColor: selected ? theme.primaryOlive : theme.border,
+                                backgroundColor: selected ? theme.accent : theme.secondarySurface,
+                                borderColor: selected ? theme.accent : theme.secondarySurface,
                               },
                             ]}
                             onPress={() => setSelectedActivity(act.key)}
                             activeOpacity={0.8}
                           >
-                            <View style={[styles.dotSmall, { backgroundColor: selected ? theme.onPrimaryOlive : dot }]} />
+                            <View style={[styles.dotSmall, { backgroundColor: selected ? theme.onAccent : dot }]} />
                             <Text
                               style={[
                                 styles.optionChipText,
                                 {
-                                  color: selected ? theme.onPrimaryOlive : theme.text,
+                                  color: selected ? theme.onAccent : theme.text,
                                   fontFamily: selected ? FONTS.urbanistBold : FONTS.urbanistMedium,
                                 },
                               ]}
@@ -730,8 +767,8 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
                             style={[
                               styles.segmentBtn,
                               {
-                                backgroundColor: selected ? theme.primaryOlive : theme.secondarySurface,
-                                borderColor: selected ? theme.primaryOlive : theme.border,
+                                backgroundColor: selected ? theme.accent : theme.secondarySurface,
+                                borderColor: selected ? theme.accent : theme.secondarySurface,
                               },
                             ]}
                             onPress={() => setPriority(p)}
@@ -741,7 +778,7 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
                               style={[
                                 styles.optionChipText,
                                 {
-                                  color: selected ? theme.onPrimaryOlive : theme.text,
+                                  color: selected ? theme.onAccent : theme.text,
                                   fontFamily: selected ? FONTS.urbanistBold : FONTS.urbanistMedium,
                                   textTransform: 'capitalize',
                                 },
@@ -771,8 +808,8 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
                             style={[
                               styles.segmentBtn,
                               {
-                                backgroundColor: selected ? theme.primaryOlive : theme.secondarySurface,
-                                borderColor: selected ? theme.primaryOlive : theme.border,
+                                backgroundColor: selected ? theme.accent : theme.secondarySurface,
+                                borderColor: selected ? theme.accent : theme.secondarySurface,
                               },
                             ]}
                             onPress={() => setRequiredEnergy(level)}
@@ -782,7 +819,7 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
                               style={[
                                 styles.optionChipText,
                                 {
-                                  color: selected ? theme.onPrimaryOlive : theme.text,
+                                  color: selected ? theme.onAccent : theme.text,
                                   fontFamily: selected ? FONTS.urbanistBold : FONTS.urbanistMedium,
                                 },
                               ]}
@@ -810,8 +847,8 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
                             style={[
                               styles.optionChip,
                               {
-                                backgroundColor: selected ? theme.primaryOlive : theme.secondarySurface,
-                                borderColor: selected ? theme.primaryOlive : theme.border,
+                                backgroundColor: selected ? theme.accent : theme.secondarySurface,
+                                borderColor: selected ? theme.accent : theme.secondarySurface,
                               },
                             ]}
                             onPress={() => setProjectId(proj.id)}
@@ -821,7 +858,7 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
                               style={[
                                 styles.optionChipText,
                                 {
-                                  color: selected ? theme.onPrimaryOlive : theme.text,
+                                  color: selected ? theme.onAccent : theme.text,
                                   fontFamily: selected ? FONTS.urbanistBold : FONTS.urbanistMedium,
                                 },
                               ]}
@@ -849,8 +886,8 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
                             style={[
                               styles.optionChip,
                               {
-                                backgroundColor: selected ? theme.primaryOlive : theme.secondarySurface,
-                                borderColor: selected ? theme.primaryOlive : theme.border,
+                                backgroundColor: selected ? theme.accent : theme.secondarySurface,
+                                borderColor: selected ? theme.accent : theme.secondarySurface,
                               },
                             ]}
                             onPress={() => toggleLabel(lbl.id)}
@@ -860,7 +897,7 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
                               style={[
                                 styles.optionChipText,
                                 {
-                                  color: selected ? theme.onPrimaryOlive : theme.text,
+                                  color: selected ? theme.onAccent : theme.text,
                                   fontFamily: selected ? FONTS.urbanistBold : FONTS.urbanistMedium,
                                 },
                               ]}
@@ -888,8 +925,8 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
                             style={[
                               styles.segmentBtn,
                               {
-                                backgroundColor: selected ? theme.primaryOlive : theme.secondarySurface,
-                                borderColor: selected ? theme.primaryOlive : theme.border,
+                                backgroundColor: selected ? theme.accent : theme.secondarySurface,
+                                borderColor: selected ? theme.accent : theme.secondarySurface,
                               },
                             ]}
                             onPress={() => setRepeatRule(opt.key)}
@@ -899,7 +936,7 @@ export const NewTaskScreen: React.FC<NewTaskScreenProps> = ({
                               style={[
                                 styles.optionChipText,
                                 {
-                                  color: selected ? theme.onPrimaryOlive : theme.text,
+                                  color: selected ? theme.onAccent : theme.text,
                                   fontFamily: selected ? FONTS.urbanistBold : FONTS.urbanistMedium,
                                 },
                               ]}
@@ -925,7 +962,7 @@ const styles = StyleSheet.create({
   container: { flex: 1 },
   safeArea: {
     flex: 1,
-    paddingTop: Platform.OS === 'android' ? (StatusBar.currentHeight || 28) + 8 : 0,
+    paddingTop: Platform.OS === 'android' ? (StatusBar.currentHeight || 28) + 4 : 0,
   },
   topNavRow: {
     flexDirection: 'row',
@@ -935,7 +972,7 @@ const styles = StyleSheet.create({
     paddingTop: 10,
     paddingBottom: 14,
   },
-  navTitle: { fontSize: 26 },
+  navTitle: { fontSize: 32, letterSpacing: -0.5 },
   circleBtn: {
     width: 48,
     height: 48,
@@ -947,43 +984,41 @@ const styles = StyleSheet.create({
   scrollView: { flex: 1 },
   scrollContent: {
     paddingHorizontal: 20,
-    gap: 18,
+    gap: 20,
   },
   errorBanner: {
-    backgroundColor: 'rgba(239, 68, 68, 0.14)',
-    borderColor: 'rgba(239, 68, 68, 0.45)',
     borderWidth: 1,
-    borderRadius: 12,
+    borderRadius: 18,
     paddingHorizontal: 14,
-    paddingVertical: 10,
+    paddingVertical: 12,
   },
-  errorText: { color: '#F87171', fontSize: 13.5 },
+  errorText: { fontSize: 13.5 },
   section: {},
   sectionHeaderRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 8,
+    marginBottom: 10,
   },
-  fieldLabel: { fontSize: 14, marginBottom: 8 },
-  durationHighlight: { fontSize: 14, marginBottom: 8 },
+  fieldLabel: { fontSize: 14.5, marginBottom: 10 },
+  durationHighlight: { fontSize: 14.5, marginBottom: 10 },
   inputWrapper: {
-    borderRadius: 16,
+    borderRadius: 22,
     borderWidth: 1,
-    paddingHorizontal: 16,
-    minHeight: 54,
+    paddingHorizontal: 18,
+    minHeight: 58,
     justifyContent: 'center',
   },
-  titleInput: { fontSize: 16 },
+  titleInput: { fontSize: 16.5 },
   proposalCard: {
-    borderRadius: 20,
-    borderWidth: 1.5,
-    padding: 16,
-    gap: 8,
+    borderRadius: 26,
+    borderWidth: 1,
+    padding: 18,
+    gap: 10,
+    overflow: 'hidden',
   },
-  proposalBadge: { fontSize: 12.5 },
-  proposalHeadline: { fontSize: 20 },
-  proposalReason: { fontSize: 13.5, lineHeight: 19 },
+  proposalHeadline: { fontSize: 24, lineHeight: 30, letterSpacing: -0.3 },
+  proposalReason: { fontSize: 14, lineHeight: 20 },
   proposalButtonsRow: {
     flexDirection: 'row',
     gap: 10,
@@ -992,103 +1027,87 @@ const styles = StyleSheet.create({
   choiceBtn: {
     flex: 1,
     minHeight: 48,
-    borderRadius: 24,
+    borderRadius: 999,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  choiceBtnText: { fontSize: 14 },
+  choiceBtnText: { fontSize: 14.5 },
   pickersWrap: {
     marginTop: 8,
     gap: 10,
   },
+  datePillRow: { gap: 8, paddingVertical: 2 },
+  datePill: {
+    width: 58,
+    height: 86,
+    borderRadius: 29,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  datePillWeekday: { fontSize: 12 },
+  datePillDay: { fontSize: 20 },
   conflictBox: {
     marginTop: 6,
-    backgroundColor: 'rgba(245, 158, 11, 0.14)',
-    borderColor: 'rgba(245, 158, 11, 0.45)',
     borderWidth: 1,
-    borderRadius: 12,
+    borderRadius: 16,
     paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingVertical: 10,
   },
-  conflictText: { color: '#FBBF24', fontSize: 12.5 },
+  conflictText: { fontSize: 13 },
   primaryActions: { gap: 10 },
-  primaryCtaBtn: {
-    minHeight: 54,
-    borderRadius: 27,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  primaryCtaText: { fontSize: 16, color: '#0A0B0D' },
-  secondaryCtaBtn: {
-    minHeight: 48,
-    borderRadius: 24,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  secondaryCtaText: { fontSize: 14 },
-  deleteBtn: {
-    minHeight: 48,
-    borderRadius: 24,
-    borderWidth: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    backgroundColor: 'rgba(239, 68, 68, 0.08)',
-  },
-  deleteBtnText: { fontSize: 14, color: '#EF4444' },
   moreCard: {
-    borderRadius: 20,
+    borderRadius: 26,
     borderWidth: 1,
     overflow: 'hidden',
   },
   moreHeader: {
-    minHeight: 54,
-    paddingHorizontal: 16,
+    minHeight: 58,
+    paddingHorizontal: 18,
     paddingVertical: 12,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
   },
-  moreTitle: { fontSize: 15.5 },
-  moreSub: { fontSize: 12.5, marginTop: 2 },
+  moreTitle: { fontSize: 16 },
+  moreSub: { fontSize: 13, marginTop: 2 },
   moreBody: {
-    paddingHorizontal: 16,
-    paddingBottom: 16,
-    gap: 16,
+    paddingHorizontal: 18,
+    paddingBottom: 18,
+    gap: 18,
   },
-  subLabel: { fontSize: 13, marginBottom: 8 },
+  subLabel: { fontSize: 13.5, marginBottom: 8 },
   inputWrapperMulti: {
-    borderRadius: 14,
+    borderRadius: 18,
     borderWidth: 1,
     paddingHorizontal: 14,
     paddingVertical: 10,
     minHeight: 80,
   },
-  descriptionInput: { fontSize: 14, lineHeight: 20 },
+  descriptionInput: { fontSize: 14.5, lineHeight: 20 },
   wrapRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 8,
   },
   optionChip: {
-    minHeight: 44,
-    paddingHorizontal: 14,
-    borderRadius: 22,
+    minHeight: 48,
+    paddingHorizontal: 16,
+    borderRadius: 999,
     borderWidth: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
   },
   dotSmall: { width: 7, height: 7, borderRadius: 3.5 },
-  optionChipText: { fontSize: 13 },
+  optionChipText: { fontSize: 14 },
   priorityRow: { flexDirection: 'row', gap: 8 },
   segmentBtn: {
     flex: 1,
-    minHeight: 44,
-    borderRadius: 14,
+    minHeight: 48,
+    borderRadius: 999,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
