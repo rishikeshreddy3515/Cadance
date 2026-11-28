@@ -25,9 +25,9 @@ Run lint and typecheck before declaring any task done.
 
 ## Navigation & Routing
 
-- Use **Expo Router** for all navigation. Routes live in `src/app/` — every file there is a screen, `_layout.tsx` files define navigators. Keep non-route code (components, hooks, utils) outside `src/app/`.
-- Import `Link`, `router`, and `useLocalSearchParams` from `expo-router`.
-- Docs: https://docs.expo.dev/router/introduction.md
+- This app does **not** use Expo Router (no `expo-router` dependency, no `src/app/`). Do not migrate to it.
+- Navigation is hand-rolled in `App.tsx`: it holds the current tab (`NavTab` from `src/navigation/CadenceTabBar.tsx`) plus a set of modal/overlay booleans, and one Android `BackHandler` that dismisses overlays in priority order.
+- Screens live in `src/screens/`; shared UI in `src/components/`. Adding a screen or modal means wiring its state and its back-handler priority into `App.tsx`.
 
 ## Building with EAS
 
