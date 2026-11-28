@@ -25,6 +25,16 @@ import {
   utcIsoToLocalParts,
 } from '../utils/timezone.ts';
 import { computeClampedBiometricAdjustment } from '../utils/biometricAdjustment.ts';
+import {
+  adaptiveDeltaAtHour,
+  applyAdaptiveProfile,
+  deriveAdaptiveWindows,
+  getAdaptiveLearningStatus,
+  type AdaptiveEnergyProfile,
+} from './adaptiveEnergyEngine.ts';
+
+/** Slot-score points per learned energy point for focus-heavy work (±25 → ±75, enough to leave a phase window). */
+const ADAPTIVE_SLOT_WEIGHT = 3;
 
 export type CircadianPhaseKey =
   | 'sleep'
@@ -295,7 +305,8 @@ export function energy(
   hour: number,
   profile: RoutineModel,
   boosts: BoostOption[] = [],
-  biometrics?: DailyBiometrics | null
+  biometrics?: DailyBiometrics | null,
+  adaptiveProfile?: AdaptiveEnergyProfile | null
 ): EnergyEvaluation {
   const h = normHour(hour);
   const w = normalizeRoutineProfile(profile);
@@ -405,8 +416,15 @@ export function energy(
     }
   }
 
-  const baselineScore = Math.max(10, Math.min(100, Math.round(modulatedBaseline)));
-  const boostedScore = Math.max(10, Math.min(100, Math.round(modulatedBaseline + boostDelta)));
+  // Learned personal adjustment (awake hours only; sleep is never scored from behavior)
+  const learnedDelta = adaptiveProfile && !sleeping ? adaptiveDeltaAtHour(adaptiveProfile, h) : 0;
+  const floor = adaptiveProfile ? 5 : 10;
+
+  const baselineScore = Math.max(floor, Math.min(100, Math.round(modulatedBaseline + learnedDelta)));
+  const boostedScore = Math.max(
+    floor,
+    Math.min(100, Math.round(modulatedBaseline + learnedDelta + boostDelta))
+  );
 
   return {
     hour: h,
@@ -454,14 +472,15 @@ export function sampleEnergyWavePoints(
   endHour: number = 22,
   sampleCount: number = 65,
   boosts: BoostOption[] = [],
-  biometrics?: DailyBiometrics | null
+  biometrics?: DailyBiometrics | null,
+  adaptiveProfile?: AdaptiveEnergyProfile | null
 ): { hour: number; score: number; phaseKey: CircadianPhaseKey }[] {
   const count = Math.max(8, sampleCount);
   const span = Math.max(1, endHour - startHour);
   const out: { hour: number; score: number; phaseKey: CircadianPhaseKey }[] = [];
   for (let i = 0; i < count; i++) {
     const hour = startHour + (i / (count - 1)) * span;
-    const ev = energy(hour, routine, boosts, biometrics);
+    const ev = energy(hour, routine, boosts, biometrics, adaptiveProfile);
     out.push({ hour, score: ev.boostedScore, phaseKey: ev.phaseKey });
   }
   return out;
@@ -652,12 +671,13 @@ function scoreSlotForActivity(
   category: CadenceActivity,
   routine: RoutineModel,
   boosts: BoostOption[],
-  biometrics?: DailyBiometrics | null
+  biometrics?: DailyBiometrics | null,
+  adaptiveProfile?: AdaptiveEnergyProfile | null
 ): { score: number; reason: string; indicator: 'peak' | 'slump' | 'meal' | 'secondWind' } {
   const startHour = startMin / 60;
   const midMin = startMin + durationMin / 2;
   const midHour = midMin / 60;
-  const evalMid = energy(midHour, routine, boosts, biometrics);
+  const evalMid = energy(midHour, routine, boosts, biometrics, adaptiveProfile);
   const w = normalizeRoutineProfile(routine);
 
   const inPeak = isHourInWindow(midHour, w.peakStart, w.peakEnd);
@@ -735,6 +755,18 @@ function scoreSlotForActivity(
     score -= 45;
   }
 
+  // Learned rhythm: steer focus-heavy work toward hours where the user actually focuses, away from slumps
+  if (
+    adaptiveProfile &&
+    (category === 'deep_work' || category === 'learning' || category === 'creative_work')
+  ) {
+    const learned = adaptiveDeltaAtHour(adaptiveProfile, midHour);
+    score += learned * ADAPTIVE_SLOT_WEIGHT;
+    if (learned >= 8) {
+      reason = `during your usual focus hours (${evalMid.boostedScore}% energy)`;
+    }
+  }
+
   return { score, reason, indicator };
 }
 
@@ -754,6 +786,7 @@ export function findBestSlot(params: {
   biometrics?: DailyBiometrics | null;
   boosts?: BoostOption[];
   timeZone?: string;
+  adaptiveProfile?: AdaptiveEnergyProfile | null;
 }): BestSlotSuggestion {
   const {
     category,
@@ -765,6 +798,7 @@ export function findBestSlot(params: {
     biometrics,
     boosts = [],
     timeZone = 'UTC',
+    adaptiveProfile = null,
   } = params;
 
   const duration = Math.max(5, Math.min(480, Math.round(durationMinutes || 30)));
@@ -798,10 +832,18 @@ export function findBestSlot(params: {
     const conflicts = occupied.some((occ) => intervalsOverlap(startMin, endMin, occ.start, occ.end));
     if (conflicts) continue;
 
-    const evaluated = scoreSlotForActivity(startMin, duration, category, routine, boosts, biometrics);
+    const evaluated = scoreSlotForActivity(
+      startMin,
+      duration,
+      category,
+      routine,
+      boosts,
+      biometrics,
+      adaptiveProfile
+    );
     // Earliness preference breaks ties inside the optimal phase window so tasks pack cleanly
     const finalScore = evaluated.score - startMin * 0.015;
-    const midEnergy = energy((startMin + duration / 2) / 60, routine, boosts, biometrics).boostedScore;
+    const midEnergy = energy((startMin + duration / 2) / 60, routine, boosts, biometrics, adaptiveProfile).boostedScore;
 
     if (!bestCandidate || finalScore > bestCandidate.score) {
       bestCandidate = {
@@ -828,7 +870,7 @@ export function findBestSlot(params: {
     const endMin = startMin + duration;
     const conflicts = occupied.some((occ) => intervalsOverlap(startMin, endMin, occ.start, occ.end));
     if (!conflicts) {
-      const midEnergy = energy((startMin + duration / 2) / 60, routine, boosts, biometrics).boostedScore;
+      const midEnergy = energy((startMin + duration / 2) / 60, routine, boosts, biometrics, adaptiveProfile).boostedScore;
       return {
         suggested_start_time: minutesToHHMM(startMin),
         suggested_end_time: minutesToHHMM(endMin),
@@ -852,7 +894,8 @@ export function findBestSlot(params: {
     suggested_start_time: anchorTime,
     suggested_end_time: minutesToHHMM(anchorStartMin + duration),
     reason: 'next open window (exceeds remaining hours today)',
-    energyScore: energy((anchorStartMin + duration / 2) / 60, routine, boosts, biometrics).boostedScore,
+    energyScore: energy((anchorStartMin + duration / 2) / 60, routine, boosts, biometrics, adaptiveProfile)
+      .boostedScore,
     hasConflictWarning: true,
   };
 }
@@ -878,6 +921,7 @@ export function computeDeterministicReplan(params: {
   biometrics?: DailyBiometrics | null;
   boosts?: BoostOption[];
   timeZone?: string;
+  adaptiveProfile?: AdaptiveEnergyProfile | null;
 }): DeterministicReplanResult {
   const {
     triggerReason,
@@ -890,6 +934,7 @@ export function computeDeterministicReplan(params: {
     biometrics,
     boosts = [],
     timeZone = 'UTC',
+    adaptiveProfile = null,
   } = params;
 
   const w = normalizeRoutineProfile(routine);
@@ -933,6 +978,7 @@ export function computeDeterministicReplan(params: {
       biometrics,
       boosts,
       timeZone,
+      adaptiveProfile,
     });
 
     // Reserve newly placed slot so subsequent tasks do not collide
@@ -944,7 +990,7 @@ export function computeDeterministicReplan(params: {
     });
 
     const newMin = parseTimeStringMinutes(suggestion.suggested_start_time);
-    const scored = scoreSlotForActivity(newMin, dur, cat, routine, boosts, biometrics);
+    const scored = scoreSlotForActivity(newMin, dur, cat, routine, boosts, biometrics, adaptiveProfile);
 
     changes.push({
       taskId: task.id,
@@ -961,5 +1007,38 @@ export function computeDeterministicReplan(params: {
     headline: triggerReason || 'Adjust remaining tasks',
     overdueText: overdueMinutes > 0 ? `${overdueMinutes} min behind` : 'Suggested adjustments',
     suggested_changes: changes,
+  };
+}
+
+/**
+ * Personalized peak / slump windows (HH:MM) derived from the blended curve, or null until the
+ * profile is confident. Only these derived ranges may leave the device (e.g. to ai-schedule).
+ */
+export function computeAdaptiveEnergyWindows(
+  routine: RoutineModel,
+  adaptiveProfile?: AdaptiveEnergyProfile | null
+): { peak: { start: string; end: string }; slump: { start: string; end: string } } | null {
+  if (!adaptiveProfile || getAdaptiveLearningStatus(adaptiveProfile).mode !== 'personalized') {
+    return null;
+  }
+  const w = normalizeRoutineProfile(routine);
+  const base = Array.from({ length: 24 }, (_, h) => energy(h + 0.5, routine).baselineScore);
+  const blended = applyAdaptiveProfile(base, adaptiveProfile);
+
+  // Core waking day only, so the wake-up and bedtime troughs never read as a "slump"
+  const awakeSpan = Math.max(8, hoursForward(w.wakeHour, w.sleepHour) || 16);
+  const firstHour = Math.floor(w.wakeHour);
+  const eligible: number[] = [];
+  for (let k = 0; k < 24; k++) {
+    const h = (firstHour + k) % 24;
+    const offset = hoursForward(w.wakeHour, h + 0.5);
+    if (offset >= 2 && offset <= awakeSpan - 2) eligible.push(h);
+  }
+
+  const windows = deriveAdaptiveWindows(blended, eligible, { peakHours: 3, slumpHours: 2 });
+  if (!windows) return null;
+  return {
+    peak: { start: decimalHourToTime(windows.peak.startHour), end: decimalHourToTime(windows.peak.endHour) },
+    slump: { start: decimalHourToTime(windows.slump.startHour), end: decimalHourToTime(windows.slump.endHour) },
   };
 }

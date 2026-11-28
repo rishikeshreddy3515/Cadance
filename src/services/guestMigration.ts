@@ -42,6 +42,28 @@ export function buildUserScopedMigrationTaskId(userId: string, originalTaskId: s
   return `${prefix}${originalTaskId}`;
 }
 
+export function selectUnmigratedGuestTasks(tasks: Task[], migratedIds: Set<string>): Task[] {
+  return tasks.filter(
+    (t) =>
+      (!t.userId || t.userId === 'guest-user-12345' || t.userId === 'guest-local' || t.user_id === 'guest-user-12345') &&
+      !migratedIds.has(t.id)
+  );
+}
+
+/**
+ * Guest tasks not yet copied to `userId`'s account, so a remote refresh can keep them
+ * instead of overwriting local storage with server rows only.
+ */
+export async function loadUnmigratedGuestTasks(
+  userId: string,
+  localTasks: Task[],
+  storageGet: GuestMigrationDeps['storageGet']
+): Promise<Task[]> {
+  if (await storageGet<boolean>(`${GUEST_MIGRATED_KEY_PREFIX}${userId}`)) return [];
+  const migratedIds = new Set<string>((await storageGet<string[]>(`${GUEST_MIGRATED_IDS_PREFIX}${userId}`)) || []);
+  return selectUnmigratedGuestTasks(localTasks, migratedIds);
+}
+
 /**
  * Pure, dependency-injected migration coordinator:
  * - Zero remote calls for guest/unconfigured sessions
@@ -76,11 +98,7 @@ export async function runGuestMigrationWithDeps(
       (await deps.storageGet<string[]>(migratedIdsKey)) || []
     );
 
-    const guestOnlyTasks = localTasks.filter(
-      (t) =>
-        (!t.userId || t.userId === 'guest-user-12345' || t.userId === 'guest-local' || t.user_id === 'guest-user-12345') &&
-        !previouslyMigratedIds.has(t.id)
-    );
+    const guestOnlyTasks = selectUnmigratedGuestTasks(localTasks, previouslyMigratedIds);
 
     const updatedLocalTasks = [...localTasks];
     let pendingTaskCount = guestOnlyTasks.length;

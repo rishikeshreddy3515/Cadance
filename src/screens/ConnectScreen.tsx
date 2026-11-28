@@ -8,6 +8,7 @@ import {
   ScrollView,
   ActivityIndicator,
   Platform,
+  AppState,
 } from 'react-native';
 import { SafeAreaView, useSafeInsets } from '../components/common/SafeArea';
 import { useTheme } from '../theme/useTheme';
@@ -25,6 +26,19 @@ import {
 } from '../services/deviceCalendar';
 import type { DeviceCalendarCandidate } from '../utils/deviceCalendarMapper';
 import { useSystemStore } from '../store/useSystemStore';
+import { getDigitalWellbeingProvider } from '../services/digitalWellbeingProvider';
+import { useAdaptiveEnergyStore, syncRecentDigitalWellbeing } from '../store/useAdaptiveEnergyStore';
+
+const DISTRACTION_APPS: { pkg: string; label: string }[] = [
+  { pkg: 'com.instagram.android', label: 'Instagram' },
+  { pkg: 'com.google.android.youtube', label: 'YouTube' },
+  { pkg: 'com.reddit.frontpage', label: 'Reddit' },
+  { pkg: 'com.twitter.android', label: 'X' },
+  { pkg: 'com.snapchat.android', label: 'Snapchat' },
+  { pkg: 'com.zhiliaoapp.musically', label: 'TikTok' },
+  { pkg: 'com.facebook.katana', label: 'Facebook' },
+  { pkg: 'com.android.chrome', label: 'Chrome (browser)' },
+];
 
 interface ConnectionItem {
   id: 'health' | 'gcal' | 'todoist' | 'glucose';
@@ -54,6 +68,12 @@ export const ConnectScreen: React.FC<ConnectScreenProps> = ({ onComplete }) => {
   const [writeTasksToCal, setWriteTasksToCal] = useState(false);
   const [hcStatus, setHcStatus] = useState<HealthConnectStatusDetail>(() => getHealthConnectStatus());
   const [isDeletingHealth, setIsDeletingHealth] = useState(false);
+  const wellbeing = getDigitalWellbeingProvider();
+  const usageSupported = wellbeing.isSupported();
+  const [usageGranted, setUsageGranted] = useState(false);
+  const [isSyncingUsage, setIsSyncingUsage] = useState(false);
+  const distractionPackages = useAdaptiveEnergyStore((s) => s.distractionPackages);
+  const setDistractionPackages = useAdaptiveEnergyStore((s) => s.setDistractionPackages);
 
   const [connections, setConnections] = useState<ConnectionItem[]>([
     {
@@ -140,6 +160,54 @@ export const ConnectScreen: React.FC<ConnectScreenProps> = ({ onComplete }) => {
       active = false;
     };
   }, []);
+
+  // Usage Access is granted in system Settings, so re-check whenever the user comes back (grant or revoke)
+  useEffect(() => {
+    let active = true;
+    const check = () => {
+      void wellbeing.hasPermission().then((granted) => {
+        if (active) setUsageGranted(granted);
+      });
+    };
+    check();
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') check();
+    });
+    return () => {
+      active = false;
+      sub.remove();
+    };
+  }, [wellbeing]);
+
+  const usageStatus = !usageSupported
+    ? 'Requires Android Dev Build'
+    : usageGranted
+      ? 'Connected'
+      : 'Permission needed';
+
+  const handleSyncUsage = async () => {
+    setIsSyncingUsage(true);
+    try {
+      const learned = await syncRecentDigitalWellbeing({ force: true });
+      setStatusMessage(
+        learned === null
+          ? 'Screen time sync failed. Cadence will retry next time you open the app.'
+          : learned > 0
+            ? `Learned from ${learned} finished hour${learned === 1 ? '' : 's'}.`
+            : 'Up to date. An hour is learned from once it has ended.'
+      );
+    } finally {
+      setIsSyncingUsage(false);
+    }
+  };
+
+  const toggleDistractionApp = (pkg: string) => {
+    void setDistractionPackages(
+      distractionPackages.includes(pkg)
+        ? distractionPackages.filter((p) => p !== pkg)
+        : [...distractionPackages, pkg]
+    );
+  };
 
   const visibleConnections = connections.filter((c) => {
     if (c.id === 'todoist' || c.id === 'glucose') {
@@ -343,7 +411,7 @@ export const ConnectScreen: React.FC<ConnectScreenProps> = ({ onComplete }) => {
                       styles.switchPill,
                       {
                         backgroundColor: item.enabled
-                          ? theme.primaryOlive
+                          ? theme.accent
                           : isDark
                             ? '#2F2F33'
                             : '#DDD8CE',
@@ -366,6 +434,120 @@ export const ConnectScreen: React.FC<ConnectScreenProps> = ({ onComplete }) => {
             Raw wearable HRV and heart rate metrics remain private and are never sent to AI models.
           </Text>
 
+          {Platform.OS === 'android' && (
+            <View
+              style={[
+                styles.card,
+                { backgroundColor: theme.primarySurface, borderColor: theme.border, marginTop: 16 },
+              ]}
+            >
+              <View style={styles.cardInner}>
+                <View
+                  style={[
+                    styles.badgeCircle,
+                    { backgroundColor: theme.secondarySurface, borderColor: theme.border },
+                  ]}
+                >
+                  <Text style={[styles.badgeText, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>S</Text>
+                </View>
+                <View style={styles.cardInfo}>
+                  <Text style={[styles.cardTitle, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
+                    Screen Time & Focus Habits (Android)
+                  </Text>
+                  <Text style={[styles.cardDescription, { color: theme.secondaryText, fontFamily: FONTS.urbanistRegular }]}>
+                    Analyzes hourly focus vs. distraction patterns strictly on your phone. Raw app usage never leaves
+                    your device.
+                  </Text>
+                  <Text
+                    accessibilityLabel={`Screen time status: ${usageStatus}`}
+                    style={[styles.availNote, { color: theme.secondaryText }]}
+                  >
+                    {usageStatus}
+                  </Text>
+                </View>
+              </View>
+
+              <View style={styles.actionRow}>
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    usageGranted ? 'Manage Usage Access in Android settings' : 'Enable Usage Access in Android settings'
+                  }
+                  accessibilityState={{ disabled: !usageSupported }}
+                  disabled={!usageSupported}
+                  style={[styles.actionButton, { backgroundColor: theme.accent, opacity: usageSupported ? 1 : 0.5 }]}
+                  onPress={() => {
+                    void wellbeing.openPermissionSettings();
+                  }}
+                  activeOpacity={0.85}
+                >
+                  <Text style={[styles.actionButtonText, { color: theme.onAccent, fontFamily: FONTS.urbanistBold }]}>
+                    {usageGranted ? 'Manage Usage Access' : 'Enable Usage Access'}
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  accessibilityLabel="Sync screen time now"
+                  accessibilityState={{ disabled: !usageGranted || isSyncingUsage, busy: isSyncingUsage }}
+                  disabled={!usageGranted || isSyncingUsage}
+                  style={[
+                    styles.actionButton,
+                    {
+                      backgroundColor: theme.secondarySurface,
+                      borderColor: theme.border,
+                      borderWidth: 1,
+                      opacity: usageGranted ? 1 : 0.5,
+                    },
+                  ]}
+                  onPress={() => {
+                    void handleSyncUsage();
+                  }}
+                  activeOpacity={0.85}
+                >
+                  {isSyncingUsage ? (
+                    <ActivityIndicator size="small" color={theme.text} />
+                  ) : (
+                    <Text style={[styles.actionButtonText, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
+                      Sync now
+                    </Text>
+                  )}
+                </TouchableOpacity>
+              </View>
+
+              <View style={[styles.appList, { borderTopColor: theme.border }]}>
+                <Text style={[styles.availNote, { color: theme.secondaryText, marginBottom: 4 }]}>
+                  Count these apps as distractions:
+                </Text>
+                {DISTRACTION_APPS.map(({ pkg, label }) => {
+                  const checked = distractionPackages.includes(pkg);
+                  return (
+                    <TouchableOpacity
+                      key={pkg}
+                      accessibilityRole="switch"
+                      accessibilityLabel={`Count ${label} as a distraction`}
+                      accessibilityState={{ checked }}
+                      style={styles.appRow}
+                      onPress={() => toggleDistractionApp(pkg)}
+                      activeOpacity={0.85}
+                    >
+                      <Text style={[styles.appLabel, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
+                        {label}
+                      </Text>
+                      <View
+                        style={[
+                          styles.switchPill,
+                          { backgroundColor: checked ? theme.accent : isDark ? '#2F2F33' : '#DDD8CE' },
+                        ]}
+                      >
+                        <View style={[styles.switchKnob, { left: checked ? 22 : 3 }]} />
+                      </View>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </View>
+          )}
+
           {(hcStatus.state === 'missing_app' || hcStatus.state === 'needs_update') && (
             <TouchableOpacity
               accessibilityRole="button"
@@ -373,14 +555,14 @@ export const ConnectScreen: React.FC<ConnectScreenProps> = ({ onComplete }) => {
               style={[
                 styles.card,
                 styles.cardPadded,
-                { backgroundColor: theme.tints.oliveTint.bg, borderColor: theme.primaryOlive, marginTop: 12 },
+                { backgroundColor: theme.tints.accentTint.bg, borderColor: theme.accent, marginTop: 12 },
               ]}
               onPress={() => {
                 void healthConnectService.openInstallOrUpdatePlayStore();
               }}
               activeOpacity={0.85}
             >
-              <Text style={[styles.cardTitle, { color: theme.tints.oliveTint.text, fontFamily: FONTS.urbanistSemiBold }]}>
+              <Text style={[styles.cardTitle, { color: theme.tints.accentTint.text, fontFamily: FONTS.urbanistSemiBold }]}>
                 {hcStatus.state === 'missing_app' ? 'Install Health Connect' : 'Update Health Connect'}
               </Text>
               <Text style={[styles.cardDescription, { color: theme.text, marginTop: 4 }]}>
@@ -472,7 +654,7 @@ export const ConnectScreen: React.FC<ConnectScreenProps> = ({ onComplete }) => {
                   styles.switchPill,
                   {
                     backgroundColor: writeTasksToCal
-                      ? theme.primaryOlive
+                      ? theme.accent
                       : isDark
                         ? '#2F2F33'
                         : '#DDD8CE',
@@ -503,7 +685,7 @@ export const ConnectScreen: React.FC<ConnectScreenProps> = ({ onComplete }) => {
                         marginBottom: 6,
                         backgroundColor: isChosen ? theme.secondarySurface : 'transparent',
                         borderWidth: 1,
-                        borderColor: isChosen ? theme.primaryOlive : theme.border,
+                        borderColor: isChosen ? theme.accent : theme.border,
                       }}
                     >
                       <Text style={{ color: theme.text, fontSize: 13, fontFamily: FONTS.urbanistSemiBold }}>
@@ -529,15 +711,15 @@ export const ConnectScreen: React.FC<ConnectScreenProps> = ({ onComplete }) => {
           ]}
         >
           <TouchableOpacity
-            style={[styles.primaryButton, { backgroundColor: theme.primaryOlive }]}
+            style={[styles.primaryButton, { backgroundColor: theme.accent }]}
             onPress={handleSaveAndSync}
             disabled={isSyncing}
             activeOpacity={0.88}
           >
             {isSyncing ? (
-              <ActivityIndicator size="small" color={theme.onPrimaryOlive} />
+              <ActivityIndicator size="small" color={theme.onAccent} />
             ) : (
-              <Text style={[styles.primaryButtonText, { color: theme.onPrimaryOlive, fontFamily: FONTS.urbanistBold }]}>
+              <Text style={[styles.primaryButtonText, { color: theme.onAccent, fontFamily: FONTS.urbanistBold }]}>
                 Save & Sync Sources
               </Text>
             )}
@@ -636,6 +818,24 @@ const styles = StyleSheet.create({
     shadowRadius: 2,
     elevation: 2,
   },
+  actionRow: { flexDirection: 'row', gap: 10, paddingHorizontal: 16, paddingBottom: 14 },
+  actionButton: {
+    flex: 1,
+    minHeight: 48,
+    borderRadius: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+  },
+  actionButtonText: { fontSize: 14, fontWeight: '700' },
+  appList: { borderTopWidth: 1, paddingHorizontal: 16, paddingTop: 10, paddingBottom: 6 },
+  appRow: {
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  appLabel: { fontSize: 15 },
   privacyNote: {
     fontSize: 13,
     lineHeight: 18,

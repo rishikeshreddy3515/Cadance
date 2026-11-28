@@ -47,6 +47,69 @@ export function getTimeGreeting(decimalHour: number): string {
   return 'Good evening';
 }
 
+export interface GreetingSegment {
+  text: string;
+  bold?: boolean;
+}
+
+/**
+ * The Today headline after "Good morning.": how much is left and what the user's energy is
+ * doing next, with the facts in bold. Built only from the agenda and the routine.
+ */
+export function buildTodayHeadline(params: {
+  remainingTaskCount: number;
+  hour: number;
+  routine: RoutineModel;
+  boosts?: BoostOption[];
+  biometrics?: DailyBiometrics | null;
+  use24Hour?: boolean;
+}): GreetingSegment[] {
+  const { remainingTaskCount, hour, routine, boosts = [], biometrics = null, use24Hour } = params;
+  const ev = energy(hour, routine, boosts, biometrics);
+  const phases = calculateCircadianPhases(routine);
+  const w = normalizeRoutineProfile(routine);
+  const fmt = (hhmm: string) => formatTimeForDisplay(hhmm, use24Hour);
+
+  const out: GreetingSegment[] =
+    remainingTaskCount === 0
+      ? [{ text: 'Nothing left on today' }]
+      : [
+          { text: 'You have ' },
+          { text: `${remainingTaskCount} ${remainingTaskCount === 1 ? 'task' : 'tasks'}`, bold: true },
+          { text: ' left' },
+        ];
+
+  const toPeak = ((w.peakStart - hour) % 24 + 24) % 24;
+  const toSecond = ((w.secondWindStart - hour) % 24 + 24) % 24;
+  const toSleep = ((w.sleepHour - hour) % 24 + 24) % 24;
+
+  switch (ev.phaseKey) {
+    case 'peak':
+      out.push({ text: ', and this is your ' }, { text: 'best focus', bold: true }, { text: ' until ' }, { text: fmt(phases.morningPeakFocus.end), bold: true });
+      break;
+    case 'slump':
+      out.push({ text: '. Energy dips until ' }, { text: fmt(phases.postprandialDip.end), bold: true });
+      break;
+    case 'second_wind':
+      out.push({ text: ', with a ' }, { text: 'second boost', bold: true }, { text: ' until ' }, { text: fmt(phases.afternoonPeak.end), bold: true });
+      break;
+    case 'wind_down':
+    case 'sleep':
+      out.push({ text: '. Time to ' }, { text: 'wind down', bold: true });
+      break;
+    default:
+      if (toPeak < toSleep) {
+        out.push({ text: '. Best focus at ' }, { text: fmt(phases.morningPeakFocus.start), bold: true });
+      } else if (toSecond < toSleep) {
+        out.push({ text: '. Second boost at ' }, { text: fmt(phases.afternoonPeak.start), bold: true });
+      } else {
+        out.push({ text: '. Time to ' }, { text: 'wind down', bold: true });
+      }
+  }
+  out.push({ text: '.' });
+  return out;
+}
+
 export function parseHHMMToMinutes(hhmm: string): number {
   const [hStr, mStr] = hhmm.split(':');
   const h = Number(hStr);

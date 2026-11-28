@@ -26,6 +26,8 @@ export const STORAGE_KEYS = {
   // Energy & Circadian Atoms (ARCHITECTURE.md Section 4.1 & 5.1)
   activeRoutineAtom: 'activeRoutineAtom',
   selectedEnergyBoostOptionsAtom: 'selectedEnergyBoostOptionsAtom',
+  // On-device only (raw behavior + learned rhythm); never synced to Supabase
+  adaptiveEnergyStateAtom: 'adaptiveEnergyStateAtom',
 
   // Synchronization Telemetry
   lastSyncTimestamp_calendar: 'lastSyncTimestamp_calendar',

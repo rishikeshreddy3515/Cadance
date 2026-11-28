@@ -15,6 +15,7 @@ import { useTheme } from '../theme/useTheme';
 import { FONTS } from '../theme/typography';
 import { useTaskStore } from '../store/useTaskStore';
 import { useEnergyStore } from '../store/useEnergyStore';
+import { useAdaptiveEnergyStore } from '../store/useAdaptiveEnergyStore';
 import { aiScheduler, AiCommandResult } from '../services/aiScheduler';
 import {
   addMinutesToTime,
@@ -74,6 +75,7 @@ export const CadenceAISheet: React.FC<CadenceAISheetProps> = ({
         tasks,
         readinessScore:
           dailyBiometrics?.source === 'measured' ? dailyBiometrics.readinessScore : null,
+        adaptiveProfile: useAdaptiveEnergyStore.getState().profile,
       });
 
       setAiResult(result);
@@ -190,7 +192,7 @@ export const CadenceAISheet: React.FC<CadenceAISheetProps> = ({
                 style={[
                   styles.sheetContainer,
                   {
-                    backgroundColor: isDark ? '#1C2319' : theme.tints.oliveTint.bg,
+                    backgroundColor: isDark ? '#1C2319' : theme.tints.accentTint.bg,
                     borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : theme.border,
                   },
                 ]}
@@ -210,7 +212,7 @@ export const CadenceAISheet: React.FC<CadenceAISheetProps> = ({
                     <Text
                       style={[
                         styles.aiBadgeText,
-                        { color: isDark ? '#7FE4D1' : theme.primaryOlive, fontFamily: FONTS.urbanistBold },
+                        { color: isDark ? '#7FE4D1' : theme.accent, fontFamily: FONTS.urbanistBold },
                       ]}
                     >
                       Cadence
@@ -238,7 +240,7 @@ export const CadenceAISheet: React.FC<CadenceAISheetProps> = ({
 
                 {isLoading && (
                   <View style={styles.loadingRow}>
-                    <ActivityIndicator size="small" color={theme.primaryOlive} />
+                    <ActivityIndicator size="small" color={theme.accent} />
                     <Text style={[styles.loadingText, { color: theme.secondaryText, fontFamily: FONTS.urbanistMedium }]}>
                       Finding better times for your tasks...
                     </Text>
@@ -267,12 +269,12 @@ export const CadenceAISheet: React.FC<CadenceAISheetProps> = ({
                       styles.responseCard,
                       {
                         backgroundColor: isDark ? 'rgba(32, 40, 29, 0.85)' : theme.primarySurface,
-                        borderColor: isDark ? '#38E1B0' : theme.primaryOlive,
+                        borderColor: isDark ? '#38E1B0' : theme.accent,
                       },
                     ]}
                   >
                     <View style={styles.responseHeaderRow}>
-                      <Text style={[styles.responseBadge, { color: theme.primaryOlive, fontFamily: FONTS.urbanistBold }]}>
+                      <Text style={[styles.responseBadge, { color: theme.accent, fontFamily: FONTS.urbanistBold }]}>
                         {aiResult.actionType.replace('_', ' ')}
                         {aiResult.source === 'offline' ? ' · Suggested time' : ''}
                       </Text>
@@ -284,15 +286,15 @@ export const CadenceAISheet: React.FC<CadenceAISheetProps> = ({
                     {requiresConfirmation && (
                       <View style={styles.confirmRow}>
                         <TouchableOpacity
-                          style={[styles.confirmBtn, { backgroundColor: theme.primaryOlive }]}
+                          style={[styles.confirmBtn, { backgroundColor: theme.accent }]}
                           onPress={handleConfirmMutation}
                           disabled={isApplyingAction}
                           activeOpacity={0.85}
                         >
                           {isApplyingAction ? (
-                            <ActivityIndicator size="small" color={theme.onPrimaryOlive} />
+                            <ActivityIndicator size="small" color={theme.onAccent} />
                           ) : (
-                            <Text style={[styles.confirmBtnText, { color: theme.onPrimaryOlive, fontFamily: FONTS.urbanistBold }]}>
+                            <Text style={[styles.confirmBtnText, { color: theme.onAccent, fontFamily: FONTS.urbanistBold }]}>
                               {aiResult.actionType === 'CREATE_TASK' ? 'Confirm and schedule' : 'Move task'}
                             </Text>
                           )}
@@ -348,12 +350,12 @@ export const CadenceAISheet: React.FC<CadenceAISheetProps> = ({
                   <TouchableOpacity
                     accessibilityRole="button"
                     accessibilityLabel="Send question"
-                    style={[styles.sendBtn, { backgroundColor: theme.primaryOlive }]}
+                    style={[styles.sendBtn, { backgroundColor: theme.accent }]}
                     onPress={() => handleSend()}
                     disabled={isLoading || !query.trim()}
                     activeOpacity={0.8}
                   >
-                    <Text style={[styles.sendIcon, { color: theme.onPrimaryOlive }]}>↑</Text>
+                    <Text style={[styles.sendIcon, { color: theme.onAccent }]}>↑</Text>
                   </TouchableOpacity>
                 </View>
               </View>

@@ -15,6 +15,7 @@ import { FONTS, TABULAR_NUMS_STYLE } from '../theme/typography';
 import { DotMatrixBackground } from '../components/common/DotMatrixBackground';
 import { useTaskStore } from '../store/useTaskStore';
 import { useEnergyStore } from '../store/useEnergyStore';
+import { useAdaptiveEnergyStore } from '../store/useAdaptiveEnergyStore';
 import { useCalendarStore } from '../store/useCalendarStore';
 import { useTimetableStore } from '../store/useTimetableStore';
 import { aiScheduler, ReplanResult } from '../services/aiScheduler';
@@ -92,6 +93,7 @@ export const ReplanScreen: React.FC<ReplanScreenProps> = ({
           routine: activeRoutineAtom,
           biometrics: dailyBiometrics,
           boosts: selectedEnergyBoostOptionsAtom,
+          adaptiveProfile: useAdaptiveEnergyStore.getState().profile,
           remainingSchedule: remaining.map((t) => ({
             id: t.id,
             title: t.title,
@@ -228,7 +230,7 @@ export const ReplanScreen: React.FC<ReplanScreenProps> = ({
             <View
               style={[
                 styles.alertDot,
-                { backgroundColor: slipStatus.isBehind ? theme.indicators.caffeineCutoff : theme.primaryOlive },
+                { backgroundColor: slipStatus.isBehind ? theme.indicators.caffeineCutoff : theme.accent },
               ]}
             />
             <View style={styles.alertContent}>
@@ -275,10 +277,10 @@ export const ReplanScreen: React.FC<ReplanScreenProps> = ({
               <TouchableOpacity
                 accessibilityRole="button"
                 accessibilityLabel="Retry AI schedule suggestion"
-                style={[styles.retryPill, { borderColor: theme.primaryOlive }]}
+                style={[styles.retryPill, { borderColor: theme.accent }]}
                 onPress={handleRetry}
               >
-                <Text style={[styles.retryPillText, { color: theme.primaryOlive, fontFamily: FONTS.urbanistBold }]}>
+                <Text style={[styles.retryPillText, { color: theme.accent, fontFamily: FONTS.urbanistBold }]}>
                   Retry
                 </Text>
               </TouchableOpacity>
@@ -393,15 +395,15 @@ export const ReplanScreen: React.FC<ReplanScreenProps> = ({
         >
           {replanData?.suggested_changes && replanData.suggested_changes.length > 0 && (
             <TouchableOpacity
-              style={[styles.applyBtn, { backgroundColor: theme.primaryOlive }]}
+              style={[styles.applyBtn, { backgroundColor: theme.accent }]}
               onPress={handleApply}
               disabled={isApplying || isLoading}
               activeOpacity={0.88}
             >
               {isApplying ? (
-                <ActivityIndicator size="small" color={theme.onPrimaryOlive} />
+                <ActivityIndicator size="small" color={theme.onAccent} />
               ) : (
-                <Text style={[styles.applyBtnText, { color: theme.onPrimaryOlive, fontFamily: FONTS.urbanistBold }]}>
+                <Text style={[styles.applyBtnText, { color: theme.onAccent, fontFamily: FONTS.urbanistBold }]}>
                   Apply
                 </Text>
               )}

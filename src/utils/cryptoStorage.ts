@@ -7,18 +7,12 @@
  * - Zero third-party dependencies: uses cryptographically secure random bytes and SHA-256 derivation.
  */
 
-// Global crypto fallback for random byte generation
+// Polyfilled on Hermes by src/api/supabaseClient.ts; fail loudly rather than mint a guessable key.
 function getRandomBytes(length: number): Uint8Array {
-  const bytes = new Uint8Array(length);
-  if (typeof globalThis.crypto?.getRandomValues === 'function') {
-    globalThis.crypto.getRandomValues(bytes);
-    return bytes;
+  if (typeof globalThis.crypto?.getRandomValues !== 'function') {
+    throw new Error('Secure random source unavailable (crypto.getRandomValues missing)');
   }
-  // Fallback pseudo-random for test environments without crypto
-  for (let i = 0; i < length; i++) {
-    bytes[i] = Math.floor(Math.random() * 256);
-  }
-  return bytes;
+  return globalThis.crypto.getRandomValues(new Uint8Array(length));
 }
 
 export function bytesToHex(bytes: Uint8Array): string {

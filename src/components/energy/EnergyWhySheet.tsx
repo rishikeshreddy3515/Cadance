@@ -12,6 +12,11 @@ import { FONTS } from '../../theme/typography';
 import { CircadianWave } from './CircadianWave';
 import { SafeAreaProvider, useSafeInsets } from '../common/SafeArea';
 import type { BoostOption, DailyBiometrics, RoutineModel } from '../../types/energy';
+import {
+  FULL_CONFIDENCE_SAMPLES,
+  getAdaptiveLearningStatus,
+  type AdaptiveEnergyProfile,
+} from '../../engine/adaptiveEnergyEngine';
 
 interface EnergyWhySheetProps {
   visible: boolean;
@@ -20,6 +25,7 @@ interface EnergyWhySheetProps {
   routine: RoutineModel;
   boosts: BoostOption[];
   biometrics: DailyBiometrics | null;
+  adaptiveProfile?: AdaptiveEnergyProfile | null;
   explanation: string;
 }
 
@@ -30,6 +36,7 @@ export const EnergyWhySheet: React.FC<EnergyWhySheetProps> = ({
   routine,
   boosts,
   biometrics,
+  adaptiveProfile = null,
   explanation,
 }) => {
   return (
@@ -42,6 +49,7 @@ export const EnergyWhySheet: React.FC<EnergyWhySheetProps> = ({
             routine={routine}
             boosts={boosts}
             biometrics={biometrics}
+            adaptiveProfile={adaptiveProfile}
             explanation={explanation}
           />
         ) : null}
@@ -56,10 +64,18 @@ const EnergyWhySheetBody: React.FC<Omit<EnergyWhySheetProps, 'visible'>> = ({
   routine,
   boosts,
   biometrics,
+  adaptiveProfile = null,
   explanation,
 }) => {
   const { theme, isDark } = useTheme();
   const insets = useSafeInsets();
+  const learning = getAdaptiveLearningStatus(adaptiveProfile);
+  const learningText =
+    learning.mode === 'personalized'
+      ? 'Personalized from your recent focus patterns'
+      : learning.mode === 'learning'
+        ? `Learning your rhythm (${learning.days}/${FULL_CONFIDENCE_SAMPLES} days)`
+        : null;
 
   return (
     <View style={[styles.overlay, { paddingTop: Math.max(insets.top, 24) }]}>
@@ -107,9 +123,16 @@ const EnergyWhySheetBody: React.FC<Omit<EnergyWhySheetProps, 'visible'>> = ({
             routine={routine}
             boosts={boosts}
             biometrics={biometrics}
+            adaptiveProfile={adaptiveProfile}
             height={180}
           />
         </View>
+
+        {learningText ? (
+          <Text style={[styles.learningText, { color: theme.secondaryText, fontFamily: FONTS.urbanistMedium }]}>
+            {learningText}
+          </Text>
+        ) : null}
 
         <Text style={[styles.reasonText, { color: theme.text, fontFamily: FONTS.urbanistMedium }]}>
           {explanation}
@@ -118,11 +141,11 @@ const EnergyWhySheetBody: React.FC<Omit<EnergyWhySheetProps, 'visible'>> = ({
         <TouchableOpacity
           accessibilityRole="button"
           accessibilityLabel="Got it"
-          style={[styles.gotItBtn, { backgroundColor: theme.primaryOlive }]}
+          style={[styles.gotItBtn, { backgroundColor: theme.accent }]}
           onPress={onClose}
           activeOpacity={0.85}
         >
-          <Text style={[styles.gotItText, { color: theme.onPrimaryOlive, fontFamily: FONTS.urbanistBold }]}>
+          <Text style={[styles.gotItText, { color: theme.onAccent, fontFamily: FONTS.urbanistBold }]}>
             Got it
           </Text>
         </TouchableOpacity>
@@ -166,6 +189,12 @@ const styles = StyleSheet.create({
     paddingBottom: 6,
     paddingHorizontal: 6,
     marginBottom: 14,
+  },
+  learningText: {
+    fontSize: 13,
+    lineHeight: 18,
+    marginTop: -6,
+    marginBottom: 10,
   },
   reasonText: {
     fontSize: 15,

@@ -46,7 +46,7 @@ export const DateField: React.FC<DateFieldProps> = ({
   disabled = false,
   accessibilityLabel,
 }) => {
-  const { theme, isDark } = useTheme();
+  const { theme } = useTheme();
   const [iosPickerVisible, setIosPickerVisible] = useState(false);
   const [draftDate, setDraftDate] = useState<Date>(() => parseYYYYMMDDToDate(value));
   const [fallbackError, setFallbackError] = useState<string | null>(null);
@@ -102,8 +102,8 @@ export const DateField: React.FC<DateFieldProps> = ({
           styles.row,
           compact && styles.rowCompact,
           {
-            backgroundColor: isDark ? 'rgba(255, 255, 255, 0.04)' : theme.secondarySurface,
-            borderColor: error ? '#EF4444' : theme.border,
+            backgroundColor: theme.secondarySurface,
+            borderColor: error ? theme.error : theme.secondarySurface,
             opacity: disabled ? 0.55 : 1,
           },
         ]}
@@ -143,7 +143,7 @@ export const DateField: React.FC<DateFieldProps> = ({
       {error || fallbackError ? (
         <Text
           accessibilityLiveRegion="polite"
-          style={[styles.errorText, { fontFamily: FONTS.urbanistMedium }]}
+          style={[styles.errorText, { color: theme.error, fontFamily: FONTS.urbanistMedium }]}
         >
           {error || fallbackError}
         </Text>
@@ -171,7 +171,7 @@ export const DateField: React.FC<DateFieldProps> = ({
                     onPress={() => setIosPickerVisible(false)}
                     style={styles.modalBtn}
                   >
-                    <Text style={[styles.modalBtnText, { color: theme.secondaryText }]}>Cancel</Text>
+                    <Text style={[styles.modalBtnText, { color: theme.secondaryText, fontFamily: FONTS.urbanistSemiBold }]}>Cancel</Text>
                   </TouchableOpacity>
                   <Text style={[styles.modalTitle, { color: theme.text, fontFamily: FONTS.urbanistSemiBold }]}>
                     {label}
@@ -185,7 +185,7 @@ export const DateField: React.FC<DateFieldProps> = ({
                     }}
                     style={styles.modalBtn}
                   >
-                    <Text style={[styles.modalBtnText, { color: theme.primaryOlive, fontFamily: FONTS.urbanistBold }]}>
+                    <Text style={[styles.modalBtnText, { color: theme.accent, fontFamily: FONTS.urbanistBold }]}>
                       Done
                     </Text>
                   </TouchableOpacity>
@@ -212,8 +212,8 @@ export const DateField: React.FC<DateFieldProps> = ({
 const styles = StyleSheet.create({
   wrapper: { width: '100%' },
   row: {
-    minHeight: 52,
-    borderRadius: 16,
+    minHeight: 56,
+    borderRadius: 20,
     borderWidth: 1,
     paddingHorizontal: 14,
     paddingVertical: 10,
@@ -223,8 +223,8 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   rowCompact: {
-    minHeight: 48,
-    borderRadius: 12,
+    minHeight: 52,
+    borderRadius: 18,
     paddingHorizontal: 12,
     paddingVertical: 8,
   },
@@ -232,15 +232,14 @@ const styles = StyleSheet.create({
   labelCompact: { fontSize: 13.5 },
   valuePill: {
     borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 12,
+    borderRadius: 999,
+    paddingHorizontal: 14,
     paddingVertical: 6,
     minHeight: 34,
     justifyContent: 'center',
   },
   valueText: { fontSize: 14 },
   errorText: {
-    color: '#F87171',
     fontSize: 12.5,
     marginTop: 6,
     paddingHorizontal: 4,
@@ -251,8 +250,8 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0, 0, 0, 0.65)',
   },
   modalSheet: {
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
     borderWidth: 1,
     paddingHorizontal: 16,
     paddingTop: 12,

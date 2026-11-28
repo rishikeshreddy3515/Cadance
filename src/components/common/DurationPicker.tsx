@@ -30,7 +30,7 @@ export const DurationPicker: React.FC<DurationPickerProps> = ({
   onChange,
   quickOptions = DEFAULT_QUICK_DURATIONS,
 }) => {
-  const { theme, isDark } = useTheme();
+  const { theme } = useTheme();
   const [modalVisible, setModalVisible] = useState(false);
   const initialSplit = splitDurationMinutes(value);
   const [draftHours, setDraftHours] = useState(initialSplit.hours);
@@ -62,12 +62,8 @@ export const DurationPicker: React.FC<DurationPickerProps> = ({
               style={[
                 styles.chip,
                 {
-                  backgroundColor: selected
-                    ? theme.primaryOlive
-                    : isDark
-                      ? 'rgba(24, 30, 22, 0.8)'
-                      : theme.primarySurface,
-                  borderColor: selected ? theme.primaryOlive : theme.border,
+                  backgroundColor: selected ? theme.accent : theme.secondarySurface,
+                  borderColor: selected ? theme.accent : theme.secondarySurface,
                 },
               ]}
               onPress={() => onChange(mins)}
@@ -78,7 +74,7 @@ export const DurationPicker: React.FC<DurationPickerProps> = ({
                   styles.chipText,
                   TABULAR_NUMS_STYLE,
                   {
-                    color: selected ? theme.onPrimaryOlive : theme.text,
+                    color: selected ? theme.onAccent : theme.text,
                     fontFamily: selected ? FONTS.urbanistBold : FONTS.urbanistMedium,
                   },
                 ]}
@@ -96,12 +92,8 @@ export const DurationPicker: React.FC<DurationPickerProps> = ({
           style={[
             styles.chip,
             {
-              backgroundColor: !isPresetMatch
-                ? theme.primaryOlive
-                : isDark
-                  ? 'rgba(24, 30, 22, 0.8)'
-                  : theme.primarySurface,
-              borderColor: !isPresetMatch ? theme.primaryOlive : theme.border,
+              backgroundColor: !isPresetMatch ? theme.accent : theme.secondarySurface,
+              borderColor: !isPresetMatch ? theme.accent : theme.secondarySurface,
             },
           ]}
           onPress={openCustomPicker}
@@ -112,7 +104,7 @@ export const DurationPicker: React.FC<DurationPickerProps> = ({
               styles.chipText,
               TABULAR_NUMS_STYLE,
               {
-                color: !isPresetMatch ? theme.onPrimaryOlive : theme.text,
+                color: !isPresetMatch ? theme.onAccent : theme.text,
                 fontFamily: !isPresetMatch ? FONTS.urbanistBold : FONTS.urbanistMedium,
               },
             ]}
@@ -160,7 +152,7 @@ const CustomDurationSheet: React.FC<{
   onCancel: () => void;
   onConfirm: () => void;
 }> = ({ hours, minutes, onSelectHours, onSelectMinutes, onCancel, onConfirm }) => {
-  const { theme, isDark } = useTheme();
+  const { theme } = useTheme();
   const insets = useSafeInsets();
   const totalMinutes = combineHoursMinutes(hours, minutes);
 
@@ -170,7 +162,7 @@ const CustomDurationSheet: React.FC<{
         style={[
           styles.sheetCard,
           {
-            backgroundColor: isDark ? '#141A13' : '#FCFBF7',
+            backgroundColor: theme.primarySurface,
             borderColor: theme.border,
             paddingBottom: Math.max(insets.bottom, 20),
           },
@@ -180,7 +172,7 @@ const CustomDurationSheet: React.FC<{
           <Text style={[styles.sheetTitle, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
             Custom duration
           </Text>
-          <Text style={[styles.totalText, TABULAR_NUMS_STYLE, { color: theme.primaryOlive, fontFamily: FONTS.urbanistBold }]}>
+          <Text style={[styles.totalText, TABULAR_NUMS_STYLE, { color: theme.accent, fontFamily: FONTS.urbanistBold }]}>
             {hours > 0 ? `${hours}h ` : ''}{minutes}m ({totalMinutes} min)
           </Text>
         </View>
@@ -202,8 +194,8 @@ const CustomDurationSheet: React.FC<{
                     style={[
                       styles.pickerOption,
                       {
-                        backgroundColor: selected ? theme.primaryOlive : theme.secondarySurface,
-                        borderColor: selected ? theme.primaryOlive : theme.border,
+                        backgroundColor: selected ? theme.accent : theme.secondarySurface,
+                        borderColor: selected ? theme.accent : theme.border,
                       },
                     ]}
                   >
@@ -212,7 +204,7 @@ const CustomDurationSheet: React.FC<{
                         styles.pickerOptionText,
                         TABULAR_NUMS_STYLE,
                         {
-                          color: selected ? theme.onPrimaryOlive : theme.text,
+                          color: selected ? theme.onAccent : theme.text,
                           fontFamily: selected ? FONTS.urbanistBold : FONTS.urbanistMedium,
                         },
                       ]}
@@ -241,8 +233,8 @@ const CustomDurationSheet: React.FC<{
                     style={[
                       styles.pickerOption,
                       {
-                        backgroundColor: selected ? theme.primaryOlive : theme.secondarySurface,
-                        borderColor: selected ? theme.primaryOlive : theme.border,
+                        backgroundColor: selected ? theme.accent : theme.secondarySurface,
+                        borderColor: selected ? theme.accent : theme.border,
                       },
                     ]}
                   >
@@ -251,7 +243,7 @@ const CustomDurationSheet: React.FC<{
                         styles.pickerOptionText,
                         TABULAR_NUMS_STYLE,
                         {
-                          color: selected ? theme.onPrimaryOlive : theme.text,
+                          color: selected ? theme.onAccent : theme.text,
                           fontFamily: selected ? FONTS.urbanistBold : FONTS.urbanistMedium,
                         },
                       ]}
@@ -279,10 +271,10 @@ const CustomDurationSheet: React.FC<{
           <TouchableOpacity
             accessibilityRole="button"
             accessibilityLabel="Confirm custom duration"
-            style={[styles.confirmBtn, { backgroundColor: theme.primaryOlive }]}
+            style={[styles.confirmBtn, { backgroundColor: theme.accent }]}
             onPress={onConfirm}
           >
-            <Text style={[styles.confirmBtnText, { color: theme.onPrimaryOlive, fontFamily: FONTS.urbanistBold }]}>
+            <Text style={[styles.confirmBtnText, { color: theme.onAccent, fontFamily: FONTS.urbanistBold }]}>
               Done
             </Text>
           </TouchableOpacity>
@@ -299,23 +291,24 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   chip: {
-    minHeight: 44,
-    paddingHorizontal: 14,
+    minHeight: 48,
+    minWidth: 64,
+    paddingHorizontal: 18,
     paddingVertical: 10,
-    borderRadius: 16,
+    borderRadius: 999,
     borderWidth: 1,
     justifyContent: 'center',
     alignItems: 'center',
   },
-  chipText: { fontSize: 13.5 },
+  chipText: { fontSize: 15 },
   modalOverlay: {
     flex: 1,
     justifyContent: 'flex-end',
     backgroundColor: 'rgba(0, 0, 0, 0.72)',
   },
   sheetCard: {
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
     borderWidth: 1,
     paddingHorizontal: 20,
     paddingTop: 18,
@@ -337,8 +330,8 @@ const styles = StyleSheet.create({
   colHeader: { fontSize: 12, marginBottom: 8, textAlign: 'center' },
   scrollList: { flex: 1 },
   pickerOption: {
-    minHeight: 44,
-    borderRadius: 12,
+    minHeight: 48,
+    borderRadius: 999,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
@@ -366,5 +359,5 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  confirmBtnText: { fontSize: 15, color: '#0A0B0D' },
+  confirmBtnText: { fontSize: 15 },
 });

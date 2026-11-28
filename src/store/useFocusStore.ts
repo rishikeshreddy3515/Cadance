@@ -13,6 +13,7 @@ import {
 } from '../utils/focusSessionMath';
 import { notificationScheduler } from '../services/notificationScheduler';
 import { useTaskStore } from './useTaskStore';
+import { useAdaptiveEnergyStore } from './useAdaptiveEnergyStore';
 import { getDeviceTimezone, getLocalDateString } from '../utils/timezone';
 
 export interface FocusStartTarget {
@@ -174,6 +175,7 @@ export const useFocusStore = create<FocusState>((set, get) => ({
 
     await storage.remove(STORAGE_KEYS.activeFocusSessionAtom);
     set({ activeSession: null, isModalOpen: false });
+    void useAdaptiveEnergyStore.getState().recordFocusOutcome({ endMs: nowMs, elapsedMs, outcome });
 
     if (outcome === 'done' || outcome === 'partly_done') {
       const todayStr = getLocalDateString(new Date(), getDeviceTimezone());

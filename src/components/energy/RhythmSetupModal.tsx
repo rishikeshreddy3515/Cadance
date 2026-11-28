@@ -205,7 +205,7 @@ const RhythmSetupModalContent: React.FC<{
         >
           <View style={styles.headerRow}>
             <View>
-              <Text style={[styles.badgeText, { color: theme.primaryOlive, fontFamily: FONTS.urbanistBold }]}>
+              <Text style={[styles.badgeText, { color: theme.accent, fontFamily: FONTS.urbanistBold }]}>
                 Your daily energy
               </Text>
               <Text style={[styles.modalTitle, { color: theme.text, fontFamily: FONTS.urbanistBold }]}>
@@ -459,15 +459,15 @@ const RhythmSetupModalContent: React.FC<{
             <TouchableOpacity
               accessibilityRole="button"
               accessibilityLabel="Save schedule"
-              style={[styles.saveBtn, { backgroundColor: theme.primaryOlive }]}
+              style={[styles.saveBtn, { backgroundColor: theme.accent }]}
               onPress={handleSave}
               disabled={isSaving}
               activeOpacity={0.85}
             >
               {isSaving ? (
-                <ActivityIndicator color={theme.onPrimaryOlive} />
+                <ActivityIndicator color={theme.onAccent} />
               ) : (
-                <Text style={[styles.saveBtnText, { color: theme.onPrimaryOlive, fontFamily: FONTS.urbanistBold }]}>
+                <Text style={[styles.saveBtnText, { color: theme.onAccent, fontFamily: FONTS.urbanistBold }]}>
                   Save schedule
                 </Text>
               )}

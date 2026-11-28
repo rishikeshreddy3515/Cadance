@@ -25,7 +25,7 @@ export const UndoDeleteSnackbar: React.FC = () => {
           styles.snackbar,
           {
             backgroundColor: isDark ? '#1B2219' : '#1E241C',
-            borderColor: theme.primaryOlive,
+            borderColor: theme.accent,
           },
         ]}
       >
@@ -43,10 +43,10 @@ export const UndoDeleteSnackbar: React.FC = () => {
             onPress={() => {
               void performUndo();
             }}
-            style={[styles.undoBtn, { backgroundColor: theme.primaryOlive }]}
+            style={[styles.undoBtn, { backgroundColor: theme.accent }]}
             activeOpacity={0.85}
           >
-            <Text style={[styles.undoText, { color: theme.onPrimaryOlive, fontFamily: FONTS.urbanistBold }]}>
+            <Text style={[styles.undoText, { color: theme.onAccent, fontFamily: FONTS.urbanistBold }]}>
               Undo
             </Text>
           </TouchableOpacity>

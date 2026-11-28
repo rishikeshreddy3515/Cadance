@@ -2,18 +2,25 @@ import React, { useMemo } from 'react';
 import { StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Canvas, Points, vec } from '@shopify/react-native-skia';
 import { useTheme } from '../../theme/useTheme';
+import type { GradientStops } from '../../theme/colors';
+import { GradientFill } from '../ui/GradientFill';
 
 interface DotMatrixBackgroundProps {
   spacing?: number;
   dotSize?: number;
+  /** Stops for the bloom at the top of the screen. Today passes the current phase; others get a faint ember. */
+  glow?: GradientStops;
+  glowOpacity?: number;
 }
 
 export const DotMatrixBackground: React.FC<DotMatrixBackgroundProps> = ({
   spacing = 18,
   dotSize = 1.6,
+  glow,
+  glowOpacity,
 }) => {
   const { width, height } = useWindowDimensions();
-  const { isDark } = useTheme();
+  const { theme } = useTheme();
 
   const points = useMemo(() => {
     const pts = [];
@@ -30,11 +37,17 @@ export const DotMatrixBackground: React.FC<DotMatrixBackgroundProps> = ({
 
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="none">
+      <GradientFill
+        stops={glow ?? theme.accentGradient}
+        shape="glow"
+        opacity={glowOpacity ?? 0.14}
+        style={{ height: Math.min(height * 0.6, 520) }}
+      />
       <Canvas style={StyleSheet.absoluteFill}>
         <Points
           points={points}
           mode="points"
-          color={isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.05)'}
+          color={theme.dotColor}
           strokeWidth={dotSize}
           strokeCap="round"
         />

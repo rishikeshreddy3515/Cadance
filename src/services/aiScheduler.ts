@@ -9,9 +9,11 @@ import {
 } from '../utils/aiSchemas.ts';
 import {
   calculateCircadianPhases,
+  computeAdaptiveEnergyWindows,
   findBestSlot,
   computeDeterministicReplan,
 } from '../engine/circadianEngine.ts';
+import type { AdaptiveEnergyProfile } from '../engine/adaptiveEnergyEngine.ts';
 import {
   addMinutesToTime,
   getDeviceTimezone,
@@ -47,6 +49,7 @@ export interface BestSlotParams {
   routine: RoutineModel;
   biometrics?: DailyBiometrics | null;
   boosts?: BoostOption[];
+  adaptiveProfile?: AdaptiveEnergyProfile | null;
   existingTasks?: {
     title: string;
     startTime?: string;
@@ -74,6 +77,7 @@ export interface ReplanParams {
   routine: RoutineModel;
   biometrics?: DailyBiometrics | null;
   boosts?: BoostOption[];
+  adaptiveProfile?: AdaptiveEnergyProfile | null;
   remainingSchedule: {
     id?: string;
     title: string;
@@ -136,17 +140,23 @@ export { addMinutesToTime };
 /**
  * Data Minimization: Extracts only derived circadian boundaries.
  * Raw biometric data (HRV ms, resting heart rate, sleep duration) is NEVER sent to AI.
+ * A learned rhythm contributes only its derived HH:MM peak/slump ranges — never raw behavior,
+ * screen time, pickups, or app names.
  */
-export function minimizeRoutineContext(routine: RoutineModel) {
+export function minimizeRoutineContext(
+  routine: RoutineModel,
+  adaptiveProfile?: AdaptiveEnergyProfile | null
+) {
   const phases = calculateCircadianPhases(routine);
+  const learned = computeAdaptiveEnergyWindows(routine, adaptiveProfile);
   return {
     wakeTime: routine.wakeTime || routine.wake_time || '06:30',
     sleepTime: routine.sleepTime || routine.sleep_time || '22:30',
-    morningPeak: {
+    morningPeak: learned?.peak ?? {
       start: phases.morningPeakFocus.start || '09:00',
       end: phases.morningPeakFocus.end || '11:00',
     },
-    slump: {
+    slump: learned?.slump ?? {
       start: phases.postprandialDip.start || '13:30',
       end: phases.postprandialDip.end || '15:30',
     },
@@ -383,6 +393,7 @@ export function computeLocalBestSlot(
     biometrics: params.biometrics,
     boosts: params.boosts,
     timeZone,
+    adaptiveProfile: params.adaptiveProfile,
   });
 
   return {
@@ -419,11 +430,45 @@ export function computeLocalReplan(
     biometrics: params.biometrics,
     boosts: params.boosts,
     timeZone,
+    adaptiveProfile: params.adaptiveProfile,
   });
 
   return {
     ...res,
     source: 'offline',
+  };
+}
+
+/** Exact best_slot body sent to ai-schedule (derived, minimized fields only). */
+export function buildBestSlotRequestPayload(params: BestSlotParams, currentDate: string) {
+  return {
+    action: 'best_slot',
+    taskTitle: (params.taskTitle || 'Focus Task').trim().slice(0, 120) || 'Focus Task',
+    category: params.category,
+    durationMinutes: Math.max(5, Math.min(480, Math.round(params.durationMinutes || 30))),
+    currentDate,
+    derivedRoutine: minimizeRoutineContext(params.routine, params.adaptiveProfile),
+    existingSlots: minimizeTaskSlots(params.existingTasks),
+  };
+}
+
+/** Exact replan body sent to ai-schedule (derived, minimized fields only). */
+export function buildReplanRequestPayload(params: ReplanParams, currentDate: string) {
+  return {
+    action: 'replan',
+    triggerReason: (params.triggerReason || 'Schedule update').trim().slice(0, 200) || 'Schedule update',
+    overdueMinutes: Math.max(1, Math.min(360, Math.round(params.overdueMinutes || 30))),
+    currentDate,
+    derivedRoutine: minimizeRoutineContext(params.routine, params.adaptiveProfile),
+    remainingSchedule: (params.remainingSchedule || []).slice(0, 30).map((t) => ({
+      id: t.id,
+      title: (t.title || 'Task').substring(0, 120),
+      category: t.category,
+      scheduledStartTime: t.scheduledStartTime,
+      scheduledEndTime: t.scheduledEndTime,
+      durationMinutes: t.durationMinutes,
+      priority: t.priority,
+    })),
   };
 }
 
@@ -448,18 +493,7 @@ export const aiScheduler = {
     const seq = ++actionRequestSeq.best_slot;
     const timeZone = params.timeZone || getDeviceTimezone();
     const currentDate = params.currentDate || getLocalDateString(new Date(), timeZone);
-    const minimizedRoutine = minimizeRoutineContext(params.routine);
-    const minimizedSlots = minimizeTaskSlots(params.existingTasks);
-
-    const payload = {
-      action: 'best_slot',
-      taskTitle: (params.taskTitle || 'Focus Task').trim().slice(0, 120) || 'Focus Task',
-      category: params.category,
-      durationMinutes: Math.max(5, Math.min(480, Math.round(params.durationMinutes || 30))),
-      currentDate,
-      derivedRoutine: minimizedRoutine,
-      existingSlots: minimizedSlots,
-    };
+    const payload = buildBestSlotRequestPayload(params, currentDate);
 
     const edgeRes = await invokeAiScheduleEdgeFunctionDetailed<BestSlotResult>(payload);
     if (seq !== actionRequestSeq.best_slot) {
@@ -482,25 +516,7 @@ export const aiScheduler = {
     const seq = ++actionRequestSeq.replan;
     const timeZone = params.timeZone || getDeviceTimezone();
     const currentDate = params.currentDate || getLocalDateString(new Date(), timeZone);
-    const minimizedRoutine = minimizeRoutineContext(params.routine);
-    const sanitizedSchedule = (params.remainingSchedule || []).slice(0, 30).map((t) => ({
-      id: t.id,
-      title: (t.title || 'Task').substring(0, 120),
-      category: t.category,
-      scheduledStartTime: t.scheduledStartTime,
-      scheduledEndTime: t.scheduledEndTime,
-      durationMinutes: t.durationMinutes,
-      priority: t.priority,
-    }));
-
-    const payload = {
-      action: 'replan',
-      triggerReason: (params.triggerReason || 'Schedule update').trim().slice(0, 200) || 'Schedule update',
-      overdueMinutes: Math.max(1, Math.min(360, Math.round(params.overdueMinutes || 30))),
-      currentDate,
-      derivedRoutine: minimizedRoutine,
-      remainingSchedule: sanitizedSchedule,
-    };
+    const payload = buildReplanRequestPayload(params, currentDate);
 
     const edgeRes = await invokeAiScheduleEdgeFunctionDetailed<ReplanResult>(payload, 1, 20000);
     if (seq !== actionRequestSeq.replan) {
@@ -573,12 +589,13 @@ export const aiScheduler = {
       routine: RoutineModel;
       tasks: any[];
       readinessScore?: number | null;
+      adaptiveProfile?: AdaptiveEnergyProfile | null;
     }
   ): Promise<AiCommandResult> {
     const seq = ++actionRequestSeq.ask;
     const timeZone = getDeviceTimezone();
     const localParts = getLocalTimeParts(new Date(), timeZone);
-    const minimizedRoutine = minimizeRoutineContext(context.routine);
+    const minimizedRoutine = minimizeRoutineContext(context.routine, context.adaptiveProfile);
     const trimmedPrompt = (userPrompt || '').trim().slice(0, 500);
     const sanitizedTasks = (context.tasks || []).slice(0, 30).map((t) => ({
       id: t.id,
@@ -661,6 +678,7 @@ export const aiScheduler = {
         routine: context.routine,
         existingSlots: context.tasks,
         timeZone,
+        adaptiveProfile: context.adaptiveProfile,
       });
 
       const titleGuess = lower.includes('product spec')
